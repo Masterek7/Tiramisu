@@ -713,6 +713,15 @@ Prereqs on the console: Device Portal enabled and **"Treat UWP apps as games
 by default" ON** (5 GB limit, not 1 GB). Games you **own**; DRM-free builds
 or your own Steam account auth. **No DRM bypass, ever.**
 
+## Per-game tweaks
+
+Give a coding agent the master prompt and a private path to your Windows
+game files. It identifies the real executable, tests a profile or scoped
+runtime fix, and packages the result for a pull request. The guide includes
+lessons from Cuphead, RACCOIN, Celeste, Sekiro, God of War, and Ultra Pool,
+plus model picks for November 28, 2026.
+[Copy the per-game tweak master prompt](docs/game-tweak-master-prompt.md)
+
 ## 🔨 Build from source (Linux)
 
 ```sh
