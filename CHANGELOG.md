@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.5.12] — Cuphead rendering and input
+
+- Fix D3D11 presentation state isolation, DXBC signature blobs, and the Win32 window sizing sequence used by normal Play.
+- Synchronize XInput packet numbers with controller state changes.
+- Publish the signed standard package verified with Cuphead at 1280×720 on Xbox Series S.
+
+[Complete 0.2.5.12 notes](docs/releases/0.2.5.12.md)
+
 ## [0.2.5.1] — Dashboard preview, circular imports, and render diagnostics
 
 - Restored and packaged the standalone controller-friendly dashboard preview.
