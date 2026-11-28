@@ -50,7 +50,9 @@ tools/build-host.sh
 
 ### High-impact (always welcome)
 - **Game profiles** — `tiramisu.profile.ini` for games you've tested. See
-  `docs/game-profiles.md`.
+  the [profile reference](docs/game-profiles.md) and the
+  [per-game tweak master prompt](docs/game-tweak-master-prompt.md) for the
+  steps from title detection to a measured PR.
 - **Compatibility reports** — run a game through the ladder, document the depth
   reached and the named gap. Add to `COMPATIBILITY.md`.
 - **Bridge implementations** — missing Win32 APIs that a game needs. Check the
@@ -99,7 +101,8 @@ If you're unsure which lane owns a file, check `git log --oneline -3 -- <file>`.
 
 1. Fork + branch from `master`
 2. Run `tools/build-test.sh` — must be green (rc=0)
-3. Run `tools/build-host.sh` — must produce the MSIX
+3. For runtime changes, run `tools/build-host.sh` and then `tools/pack.sh`
+   to produce the signed MSIX
 4. Update `GAP-MAP.md` and `COMPATIBILITY.md` if behavior changed
 5. Describe what you measured, not what you think
 
