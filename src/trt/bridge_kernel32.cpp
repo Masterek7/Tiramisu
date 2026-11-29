@@ -12,6 +12,7 @@
 #endif
 #include "iso.h"
 #include <algorithm>
+#include <memory>
 #include "trt.h"
 #include "pe.h"
 #include "thunk.h"
@@ -47,6 +48,7 @@ extern "C" int trt_cs_size_for_guest(void);
 #include <unistd.h>
 #endif
 #ifdef _WIN32
+#include <fcntl.h>
 #include <io.h>
 #endif
 #include "bridge_openal.h"
@@ -2016,7 +2018,24 @@ void trt_bridge_boot(const trt_backend* be) {
 // ================= files on the VFS (the game-transfer path) ================
 namespace {
 
-struct file_rec { void* os; u8 mode; u32 refs; char vpath[512]; u32 io_modes; };
+struct nt_directory_cursor {
+  std::basic_string<u16> search;
+  alignas(u64) u8 entry[592];
+  void* find = nullptr;
+  bool started = false;
+  bool pending = false;
+
+  void reset();
+};
+
+struct file_rec {
+  void* os;
+  u8 mode;
+  u32 refs;
+  char vpath[512];
+  u32 io_modes;
+  std::unique_ptr<nt_directory_cursor> directory;
+};
 std::deque<file_rec> g_files;
 std::mutex g_files_mu;
 
@@ -2059,6 +2078,8 @@ int file_release_locked(u32 idx) {
 #else
   fclose((FILE*)g_files[idx].os);
 #endif
+  if (g_files[idx].directory) g_files[idx].directory->reset();
+  g_files[idx].directory.reset();
   g_files[idx].os = nullptr;
   g_files[idx].refs = 0;
   g_files[idx].vpath[0] = 0;
@@ -2141,7 +2162,7 @@ void* file_alloc(FILE* os, u8 mode, const char* vpath = nullptr) {
   rec.refs = 1;
   snprintf(rec.vpath, sizeof(rec.vpath), "%s", vpath ? vpath : "");
   const u32 idx = (u32)g_files.size();
-  g_files.push_back(rec);
+  g_files.push_back(std::move(rec));
   return (void*)(uintptr_t)(0x77700000u | idx);
 }
 
@@ -2190,6 +2211,43 @@ void trt_bridge_set_cwd(const char* guest_dir) {
   }
 }
 
+// Preserve the atomic create-if-absent contract in the host filesystem.
+static FILE* create_new_file(const char* host, u32 share, u32* error) {
+#ifdef _WIN32
+  wchar_t wide[1024];
+  if (::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, host, -1, wide, 1024) <= 0) {
+    *error = 3; // ERROR_PATH_NOT_FOUND
+    return nullptr;
+  }
+  const HANDLE handle = ::CreateFile2(wide, GENERIC_READ | GENERIC_WRITE,
+                                      share & 7u, CREATE_NEW, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) {
+    *error = ::GetLastError();
+    return nullptr;
+  }
+  const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(handle), _O_BINARY | _O_RDWR);
+  if (fd < 0) {
+    ::CloseHandle(handle);
+    *error = 4; // ERROR_TOO_MANY_OPEN_FILES
+    return nullptr;
+  }
+  if (FILE* file = _fdopen(fd, "r+b")) return file;
+  _close(fd);
+  *error = 8; // ERROR_NOT_ENOUGH_MEMORY
+#else
+  (void)share;
+  if (FILE* file = fopen(host, "w+bx")) return file;
+  switch (errno) {
+    case EEXIST: *error = 80; break; // ERROR_FILE_EXISTS
+    case EACCES: *error = 5; break;  // ERROR_ACCESS_DENIED
+    case ENOSPC: *error = 112; break; // ERROR_DISK_FULL
+    case EMFILE: *error = 4; break; // ERROR_TOO_MANY_OPEN_FILES
+    default: *error = 2; break; // ERROR_FILE_NOT_FOUND
+  }
+#endif
+  return nullptr;
+}
+
 // Open an existing writable file before shortening it. The open handle keeps a
 // concurrent rename from redirecting the truncation to a replacement pathname.
 static FILE* truncate_existing_file(const u16* name, const char* host, u32* error) {
@@ -2208,11 +2266,8 @@ static FILE* truncate_existing_file(const u16* name, const char* host, u32* erro
     // The base file exists only in the read-only install. Its truncated
     // contents are empty, so materialize just that result in the overlay.
     trt_vfs_ensure_parents(host);
-    if (FILE* created = fopen(host, "w+bx")) return created;
-    if (errno != EEXIST) {
-      *error = errno == ENOSPC ? 112 : 5;
-      return nullptr;
-    }
+    if (FILE* created = create_new_file(host, 7, error)) return created;
+    if (*error != 80 && *error != 183) return nullptr;
   }
   FILE* file = fopen(host, "r+b");
   if (!file) {
@@ -2243,6 +2298,7 @@ void* TRT_STDCALL trt_CreateFileW(const u16* name, u32 access, u32 share,
   // disposition: 1 CREATE_NEW, 2 CREATE_ALWAYS, 3 OPEN_EXISTING,
   // 4 OPEN_ALWAYS, 5 TRUNCATE_EXISTING
   const u32 disp = disposition ? disposition : 3;
+  if (disp == 1) gap_trace_record("CreateFileW(CREATE_NEW)");
   if (disp == 5 && !(access & (0x40000000u | 0x10000000u | 0x00000002u))) {
     err_ref_for_current_thread() = 5;  // Truncation requires FILE_WRITE_DATA.
     return (void*)(uintptr_t)-1;
@@ -2361,9 +2417,10 @@ void* TRT_STDCALL trt_CreateFileW(const u16* name, u32 access, u32 share,
   }
   FILE* os = nullptr;
   if (disp == 1) {
-    os = fopen(host, "w+bx");
-    if (!os && errno == EEXIST) {
-      err_ref_for_current_thread() = 80;  // ERROR_FILE_EXISTS
+    u32 error = 0;
+    os = create_new_file(host, share, &error);
+    if (!os) {
+      err_ref_for_current_thread() = error;
       return (void*)(uintptr_t)-1;
     }
   } else if (disp == 2) {
@@ -3743,6 +3800,7 @@ struct find_ctx {
 };
 find_ctx g_find_ctx[32];
 bool g_find_used[32];
+std::mutex g_find_mu;
 
 char find_lower_c(char c) {
   return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
@@ -3975,9 +4033,12 @@ bool find_advance_posix(int slot, void* info, char* matched_name,
 #endif  // !_WIN32
 
 void* find_first_file(const u16* name, void* found) {
+  std::lock_guard<std::mutex> lock(g_find_mu);
   char utf8[512];
-  if (name) trt_utf16_to_utf8(name, utf8, sizeof(utf8));
-  else snprintf(utf8, sizeof(utf8), "(null)");
+  if (!name || trt_utf16_to_utf8(name, utf8, sizeof(utf8)) != 0) {
+    err_ref_for_current_thread() = 87;
+    return (void*)(uintptr_t)-1;
+  }
 
   // split "dir\pattern" (last separator); handle "Z:pat" and bare "pat" in cwd
   char dir[512] = ".", pat[260] = {};
@@ -8270,6 +8331,7 @@ void* TRT_STDCALL trt_FindFirstFileExW(const u16* name, u32 level, void* info,
 }
 
 int TRT_STDCALL trt_FindNextFileW(void* handle, void* info) {
+  std::lock_guard<std::mutex> lock(g_find_mu);
   const u32 v = (u32)(uintptr_t)handle;
   if ((v >> 20) != 0x888 || (v & 0xFFFFF) >= 32 || !g_find_used[v & 0xFFFFF]) {
     err_ref_for_current_thread() = 6;  // INVALID_HANDLE
@@ -8344,6 +8406,7 @@ int TRT_STDCALL trt_FindNextFileW(void* handle, void* info) {
 }
 
 int TRT_STDCALL trt_FindClose(void* handle) {
+  std::lock_guard<std::mutex> lock(g_find_mu);
   const u32 v = (u32)(uintptr_t)handle;
   if ((v >> 20) != 0x888 || (v & 0xFFFFF) >= 32 ||
       !g_find_used[v & 0xFFFFF])
@@ -8354,6 +8417,138 @@ int TRT_STDCALL trt_FindClose(void* handle) {
 
 void* TRT_STDCALL trt_FindFirstFileW(const u16* name, void* info) {
   return find_first_file(name, info);
+}
+
+}
+
+void nt_directory_cursor::reset() {
+  if (find) trt_FindClose(find);
+  find = nullptr;
+  started = false;
+  pending = false;
+}
+
+extern "C" {
+
+extern "C" int TRT_STDCALL trt_MultiByteToWideChar(u32 codepage, u32 flags,
+                                                const char* input, i32 input_length,
+                                                u16* output, i32 output_length);
+
+extern "C" u32 trt_file_query_directory(void* handle, void* buffer, u32 length,
+                                          u32 info_class, bool single,
+                                          const u16* mask, u32 mask_length,
+                                          bool restart, u32* written) {
+  constexpr u32 no_more_files = 0x80000006u;
+  constexpr u32 buffer_overflow = 0x80000005u;
+  *written = 0;
+  u32 name_offset;
+  switch (info_class) {
+    case 1: name_offset = 64; break;  // FileDirectoryInformation
+    case 2: name_offset = 68; break;  // FileFullDirectoryInformation
+    case 3: name_offset = 94; break;  // FileBothDirectoryInformation
+    case 12: name_offset = 12; break; // FileNamesInformation
+    default: return 0xC0000003u;       // STATUS_INVALID_INFO_CLASS
+  }
+  if (length < name_offset) return 0xC0000004u; // STATUS_INFO_LENGTH_MISMATCH
+  std::lock_guard<std::mutex> lock(g_files_mu);
+  auto* file = file_at_locked(handle);
+  if (!file || file->mode != 'd') return 0xC0000008u; // STATUS_INVALID_HANDLE
+  if (!file->directory) {
+    std::basic_string<u16> pattern;
+    for (u32 i = 0; i < mask_length; ++i) {
+      if (mask[i] == 0 || mask[i] == '/' || mask[i] == '\\' || mask[i] == ':')
+        return 0xC000000Du;
+    }
+    if (mask_length) pattern.assign(mask, mask_length);
+    else pattern.push_back('*');
+    auto cursor = std::make_unique<nt_directory_cursor>();
+    u16 path[512];
+    const int converted = trt_MultiByteToWideChar(65001, 0, file->vpath, -1, path, 512);
+    if (converted <= 0) return 0xC000003Au; // STATUS_OBJECT_PATH_NOT_FOUND
+    cursor->search.assign(path, converted - 1);
+    if (cursor->search.empty() || cursor->search.back() != '\\')
+      cursor->search.push_back('\\');
+    cursor->search += pattern;
+    file->directory = std::move(cursor);
+  }
+  auto& cursor = *file->directory;
+  if (restart && cursor.started) cursor.reset();
+  const bool first_query = !cursor.started;
+  u8* previous = nullptr;
+  u32 previous_offset = 0;
+  while (true) {
+    if (!cursor.started) {
+      cursor.started = true;
+      cursor.find = trt_FindFirstFileW(cursor.search.c_str(), cursor.entry);
+      if (cursor.find == (void*)(uintptr_t)-1) {
+        cursor.find = nullptr;
+        const u32 error = trt_GetLastError();
+        if (error == 2 || error == 18) return 0xC000000Fu; // STATUS_NO_SUCH_FILE
+        if (error == 4) return 0xC000011Fu; // STATUS_TOO_MANY_OPENED_FILES
+        if (error == 5) return 0xC0000022u; // STATUS_ACCESS_DENIED
+        return 0xC000003Au;
+      }
+      cursor.pending = true;
+    }
+    if (!cursor.pending && cursor.find)
+      cursor.pending = trt_FindNextFileW(cursor.find, cursor.entry) != 0;
+    if (!cursor.pending) {
+      if (cursor.find) {
+        trt_FindClose(cursor.find);
+        cursor.find = nullptr;
+      }
+      return previous ? 0 : no_more_files;
+    }
+
+    const auto get32 = [&](size_t offset) {
+      u32 value;
+      memcpy(&value, cursor.entry + offset, sizeof(value));
+      return value;
+    };
+    const auto name_length = [&](size_t offset, u32 capacity) {
+      u32 count = 0;
+      while (count < capacity &&
+             (cursor.entry[offset + count * 2] || cursor.entry[offset + count * 2 + 1]))
+        ++count;
+      return count * 2;
+    };
+    const u32 name_bytes = name_length(44, 260);
+    if (*written > UINT32_MAX - 7u) return 0;
+    const u32 offset = (*written + 7u) & ~7u;
+    const u32 record_length = name_offset + name_bytes;
+    if ((!first_query || previous) &&
+        (offset > length || record_length > length - offset))
+      return 0;
+    u8* record = (u8*)buffer + offset;
+    const u32 copied = (std::min)(name_bytes, (length - offset - name_offset) & ~1u);
+    memset((u8*)buffer + *written, 0, offset - *written + name_offset);
+    if (previous) {
+      const u32 next = offset - previous_offset;
+      memcpy(previous, &next, sizeof(next));
+    }
+    if (info_class != 12) {
+      memcpy(record + 8, cursor.entry + 4, 24); // creation, access and write times
+      memcpy(record + 32, cursor.entry + 20, 8);
+      const u32 attributes = get32(0);
+      const u64 size = attributes & 0x10u ? 0 : ((u64)get32(28) << 32) | get32(32);
+      memcpy(record + 40, &size, sizeof(size));
+      // WIN32_FIND_DATA does not contain the filesystem allocation size.
+      memcpy(record + 56, &attributes, sizeof(attributes));
+      if (info_class == 3) {
+        record[68] = (u8)name_length(564, 12);
+        memcpy(record + 70, cursor.entry + 564, record[68]);
+      }
+    }
+    const u32 length_offset = info_class == 12 ? 8u : 60u;
+    memcpy(record + length_offset, &name_bytes, sizeof(name_bytes));
+    memcpy(record + name_offset, cursor.entry + 44, copied);
+    *written = offset + name_offset + copied;
+    if (copied < name_bytes) return buffer_overflow;
+    cursor.pending = false;
+    if (single) return 0;
+    previous = record;
+    previous_offset = offset;
+  }
 }
 
 // ANSI find wrappers: the W family above is the single implementation; these

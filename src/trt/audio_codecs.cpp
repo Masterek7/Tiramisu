@@ -1,12 +1,14 @@
 // tiramisu/src/trt/audio_codecs.cpp
 // Real audio codec implementations shared across FMOD Core, FMOD Studio, and Wwise:
 //   - FMOD FADPCM (publicly documented XA/PSX-derived 4-bit ADPCM, 140B -> 256 samples/ch)
-//   - IMA-ADPCM (WAV 0x0011, Wwise ADPCM, FSB5 IMA-ADPCM)
+//   - Microsoft ADPCM and IMA-ADPCM (WAV, Wwise, FSB5 IMA)
 //   - FSB5 container & non-Vorbis sample decode (PCM8/16/24/32/Float, IMA-ADPCM, MP3, FADPCM)
 //   - RIFF/WAVE + Wwise .wem + Ogg Vorbis + MP3 buffer decode
 #include "audio_codecs.h"
+#include "acm_codec.h"
 #include "bridge_fmod_studio.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -62,6 +64,46 @@ inline int16_t clamp_s16(int32_t v) {
   return static_cast<int16_t>(v);
 }
 
+// WAVE_FORMAT_ADPCM uses a coefficient pair, two seed samples and a delta
+// per channel. Its samples are not the predictor/index pairs used by IMA.
+int decode_ms_adpcm(const u8* fmt, u32 fmt_len, const u8* data, u32 data_len,
+                    u32 channels, u32 block_align, u32 fact_frames,
+                    trt_decoded_pcm* out) {
+  const u32 header_size = 7 * channels;
+  if (!fmt || fmt_len < 22 || channels > 2 || block_align < header_size ||
+      data_len < block_align || data_len % block_align != 0) return -1;
+  const u32 extra_size = rd16(fmt + 16);
+  const u32 frames_per_block = rd16(fmt + 18);
+  const u32 coefficient_count = rd16(fmt + 20);
+  if (extra_size > fmt_len - 18 || extra_size < 4 + 4 * coefficient_count ||
+      coefficient_count == 0 || coefficient_count > 256 ||
+      frames_per_block != 2 + (block_align - header_size) * 2 / channels)
+    return -1;
+
+  const u64 available = u64(data_len / block_align) * frames_per_block;
+  const u64 frames = fact_frames ? fact_frames : available;
+  if (frames > available || frames > 20000000) return -1;
+  auto* pcm = static_cast<int16_t*>(malloc(size_t(frames) * channels * sizeof(int16_t)));
+  if (!pcm) return -1;
+
+  i16 coefficients[512];
+  for (u32 i = 0; i < 2 * coefficient_count; ++i)
+    coefficients[i] = rds16(fmt + 22 + 2 * i);
+  for (u32 start = 0, offset = 0; start < frames;
+       start += frames_per_block, offset += block_align) {
+    const u32 count = (std::min)(frames_per_block, u32(frames) - start);
+    if (!trt_decode_ms_adpcm_block(data + offset, block_align, channels,
+                                    coefficients, coefficient_count,
+                                    pcm + size_t(start) * channels, count)) {
+      free(pcm);
+      return -1;
+    }
+  }
+  out->samples = pcm;
+  out->frames = u32(frames);
+  return 0;
+}
+
 // FADPCM predictor coefficients (XA/PSX-derived, fixed-point << 6, 7-entry modulo).
 static constexpr int8_t k_fadpcm_coefs[8][2] = {
     {  0,  0},
@@ -92,12 +134,14 @@ static constexpr int16_t k_ima_step_table[89] = {
    15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
 };
 
-inline int16_t ima_step(u8 nibble, int32_t& predictor, int32_t& step_idx) {
+inline int16_t ima_step(u8 nibble, int32_t& predictor, int32_t& step_idx,
+                         bool wwise_rounding = false) {
   int32_t step = k_ima_step_table[step_idx];
   int32_t diff = step >> 3;
   if (nibble & 1) diff += step >> 2;
   if (nibble & 2) diff += step >> 1;
   if (nibble & 4) diff += step;
+  if (wwise_rounding) diff = (step * (2 * (nibble & 7) + 1)) >> 3;
   if (nibble & 8) predictor -= diff;
   else predictor += diff;
   if (predictor > 32767) predictor = 32767;
@@ -106,6 +150,35 @@ inline int16_t ima_step(u8 nibble, int32_t& predictor, int32_t& step_idx) {
   if (step_idx < 0) step_idx = 0;
   if (step_idx > 88) step_idx = 88;
   return static_cast<int16_t>(predictor);
+}
+
+int decode_wwise_ima(const u8* data, u32 data_len, u32 channels, u32 fact_frames,
+                     trt_decoded_pcm* out) {
+  // Each 36-byte channel block contains a predictor plus 63 coded samples.
+  constexpr u32 channel_bytes = 36, block_frames = 64;
+  const u32 block_bytes = channel_bytes * channels;
+  if (data_len % block_bytes != 0) return -1;
+  const u64 available = u64(data_len / block_bytes) * block_frames;
+  const u64 frames = fact_frames ? fact_frames : available;
+  if (!frames || frames > available || frames > 20000000) return -1;
+  auto* pcm = static_cast<int16_t*>(malloc(size_t(frames) * channels * sizeof(int16_t)));
+  if (!pcm) return -1;
+  for (u32 start = 0, offset = 0; start < frames; start += block_frames, offset += block_bytes) {
+    const u32 count = (std::min)(block_frames, u32(frames) - start);
+    for (u32 ch = 0; ch < channels; ++ch) {
+      const u8* block = data + offset + ch * channel_bytes;
+      int32_t predictor = rds16(block);
+      int32_t index = std::clamp(int32_t(int8_t(block[2])), 0, 88);
+      pcm[size_t(start) * channels + ch] = int16_t(predictor);
+      for (u32 n = 0; n + 1 < count; ++n) {
+        const u8 nibble = (block[4 + n / 2] >> (4 * (n & 1))) & 0xFu;
+        pcm[size_t(start + n + 1) * channels + ch] = ima_step(nibble, predictor, index, true);
+      }
+    }
+  }
+  out->samples = pcm;
+  out->frames = u32(frames);
+  return 0;
 }
 
 int decode_mp3_to_s16(const u8* data, size_t len, trt_decoded_pcm* out) {
@@ -472,7 +545,8 @@ int trt_decode_audio_buffer(const u8* data, size_t len, trt_decoded_pcm* out) {
   if (memcmp(data, "RIFF", 4) == 0 && memcmp(data + 8, "WAVE", 4) == 0) {
     size_t pos = 12u;
     u16 fmt_tag = 0, channels = 0, block_align = 0, bits = 0;
-    u32 rate = 0;
+    u32 rate = 0, fact_frames = 0, fmt_len = 0;
+    const u8* fmt = nullptr;
     const u8* payload = nullptr;
     u32 payload_len = 0;
     while (pos + 8u <= len) {
@@ -481,6 +555,8 @@ int trt_decode_audio_buffer(const u8* data, size_t len, trt_decoded_pcm* out) {
       pos += 8u;
       if (pos + clen > len) break;
       if (memcmp(cid, "fmt ", 4) == 0 && clen >= 16u) {
+        fmt = data + pos;
+        fmt_len = clen;
         fmt_tag = rd16(data + pos);
         channels = rd16(data + pos + 2u);
         rate = rd32(data + pos + 4u);
@@ -490,6 +566,8 @@ int trt_decode_audio_buffer(const u8* data, size_t len, trt_decoded_pcm* out) {
           // WAVEFORMATEXTENSIBLE: SubFormat first u16 gives PCM/Float/IMA tag
           fmt_tag = rd16(data + pos + 24u);
         }
+      } else if (memcmp(cid, "fact", 4) == 0 && clen >= 4u) {
+        fact_frames = rd32(data + pos);
       } else if (memcmp(cid, "data", 4) == 0) {
         payload = data + pos;
         payload_len = clen;
@@ -510,8 +588,22 @@ int trt_decode_audio_buffer(const u8* data, size_t len, trt_decoded_pcm* out) {
       return trt_fsb5_decode_payload(TRT_FSB5_PCMFLOAT, payload, payload_len,
                                      rate, channels, 0, out);
     }
-    if (fmt_tag == 0x0011u || fmt_tag == 0x0002u || fmt_tag == 0x0069u) {
-      // WAV IMA-ADPCM (0x0011), Wwise ADPCM (0x0002), or Xbox/MS IMA (0x0069)
+    if (fmt_tag == 0x0002u && bits == 4u) {
+      // Wwise reuses this tag with its own per-channel IMA block format.
+      const bool wwise_ima = block_align == 36u * channels &&
+          (fmt_len == 20u || fmt_len == 24u ||
+           (fmt_len == 40u && rd16(fmt + 18) != 60u));
+      const int rc = wwise_ima
+          ? decode_wwise_ima(payload, payload_len, channels, fact_frames, out)
+          : decode_ms_adpcm(fmt, fmt_len, payload, payload_len, channels,
+                             block_align, fact_frames, out);
+      if (rc != 0) return -1;
+      out->rate = rate;
+      out->channels = channels;
+      return 0;
+    }
+    if (fmt_tag == 0x0011u || fmt_tag == 0x0069u) {
+      // WAV IMA-ADPCM (0x0011) or Xbox IMA (0x0069).
       const u32 ba = block_align ? block_align : (36u * channels);
       int16_t* pcm = nullptr;
       u32 got = 0;

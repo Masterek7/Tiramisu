@@ -1047,19 +1047,18 @@ int x86_step(x86_context* ctx) {
         return -1;
     }
 
-    // ---- PUSH (register) ----
+    // PUSH ESP saves the pre-decrement value. POP ESP replaces the pointer
+    // after the stack increment, just like the register form of POP r/m32.
     if (op >= 0x50 && op <= 0x57) {
-        int reg = op - 0x50;
+        const uint32_t value = *x86_reg_ptr(ctx, op - 0x50);
         ctx->regs.esp -= 4;
-        x86_mem_write32(ctx, ctx->regs.esp, *x86_reg_ptr(ctx, reg));
+        x86_mem_write32(ctx, ctx->regs.esp, value);
         return 0;
     }
-
-    // ---- POP (register) ----
     if (op >= 0x58 && op <= 0x5F) {
-        int reg = op - 0x58;
-        *x86_reg_ptr(ctx, reg) = x86_mem_read32(ctx, ctx->regs.esp);
+        const uint32_t value = x86_mem_read32(ctx, ctx->regs.esp);
         ctx->regs.esp += 4;
+        *x86_reg_ptr(ctx, op - 0x58) = value;
         return 0;
     }
 

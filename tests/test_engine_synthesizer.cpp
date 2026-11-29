@@ -448,6 +448,7 @@ int main() {
     mkdir(opt_dir.c_str(), 0755);
     make_fake_pe(opt_dir + "/PlainGame.exe", 0x20b);
     make_fake_file(opt_dir + "/options.ini", "[video]\nwidth=1280\n");
+    make_fake_file(opt_dir + "/assets.pak", "archive from an unknown engine");
 
     trt_engine_profile prof;
     CHECK(trt_synthesize_engine(opt_dir.c_str(), nullptr, &prof), "plain game synthesis succeeded");
@@ -458,9 +459,20 @@ int main() {
     // Custom Native is for binaries that carry evidence of an in-house engine,
     // not for "the scanner found nothing".
     CHECK(prof.engine_type == TRT_ENGINE_UNIVERSAL,
-          "no engine evidence resolves to the universal guest");
+          "a generic .pak archive resolves to the universal guest without engine evidence");
     CHECK((prof.universal_flags & TRT_UNIV_CLEAR_PC) != 0,
           "universal classification sets the PC clear flag");
+    CHECK(prof.cmdline_args.empty(), "generic archives do not inject Unreal arguments");
+
+    const std::string pak_dir = "tests/out/test_synth_ue_content";
+    mkdir(pak_dir.c_str(), 0755);
+    mkdir((pak_dir + "/Content").c_str(), 0755);
+    mkdir((pak_dir + "/Content/Paks").c_str(), 0755);
+    make_fake_pe(pak_dir + "/Game.exe", 0x20b);
+    make_fake_file(pak_dir + "/Content/Paks/pakchunk0.pak", "fixture");
+    CHECK(trt_synthesize_engine(pak_dir.c_str(), nullptr, &prof) &&
+              prof.engine_type == TRT_ENGINE_UNREAL,
+          "Content/Paks layout supplies Unreal engine evidence");
   }
 
   printf("== 8. Engine byte-signature detection (stripped imports) ==\n");
