@@ -193,6 +193,7 @@ bool is_overridable_module(const char* name) {
       "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
       "combase.dll", "dwrite.dll", "d2d1.dll", "d3d10.dll", "d3d12.dll",
       "dxgi.dll", "version.dll", "steam_api.dll", "steam_api64.dll",
+      "amd_ags_x64.dll", "amd_ags_x86.dll",
   };
   for (const char* no : kNoOverride)
     if (name_eq(name, no)) return false;

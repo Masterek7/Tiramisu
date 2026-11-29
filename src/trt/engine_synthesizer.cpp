@@ -1144,11 +1144,19 @@ static bool synthesize_engine(const char* game_dir, const char* target_exe_hint,
   const bool is_fna = imp_fna || imp_monogame || imp_xna || disk_fna ||
                       (have_sig && sig.xna);
 
-  // Unreal: monolithic shipping exe, .pak containers, or explicit UE modules.
+  // Other engines also use .pak archives. Look for Unreal's asset layout.
+  const bool unreal_pak_layout = std::any_of(all_files.begin(), all_files.end(),
+      [](const std::string& file) {
+        if (file.size() < 4 || lower_str(file.substr(file.size() - 4)) != ".pak")
+          return false;
+        std::string relative = "/" + lower_str(file);
+        std::replace(relative.begin(), relative.end(), '\\', '/');
+        return relative.find("/content/paks/") != std::string::npos;
+      });
   const bool is_unreal =
       mod_prefix("ue4game") || mod_prefix("ue5game") || mod_prefix("unrealengine") ||
       file_suffix("-win64-shipping.exe") || file_suffix("-win32-shipping.exe") ||
-      file_suffix(".pak") || file_suffix(".utoc") || file_suffix(".ucas") ||
+      unreal_pak_layout || file_suffix(".utoc") || file_suffix(".ucas") ||
       (have_sig && sig.unreal);
   // Godot: .pck container, a godot runtime module, or the engine's own strings.
   const bool is_godot = mod_prefix("godot") || file_suffix(".pck") ||

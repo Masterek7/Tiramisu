@@ -109,10 +109,11 @@ void ensure_dir(const char* vfs_path) {
   char host[1024];
   if (trt_vfs_resolve_utf16(wide, host, sizeof(host)) != 0) return;
   for (char* p = host + 1; *p; ++p) {
-    if (*p == '/') {
+    if (*p == '/' || *p == '\\') {
+      const char saved = *p;
       *p = 0;
       shellhelpers::mk_dir(host);  // EEXIST is fine
-      *p = '/';
+      *p = saved;
     }
   }
   shellhelpers::mk_dir(host);
@@ -136,11 +137,14 @@ int TRT_GUEST_ABI shell_SHGetFolderPathW(void* hwnd, u32 csidl, void* token,
     log_line(line);
     return E_FAIL_;
   }
-  if (flags & CSIDL_FLAG_CREATE) ensure_dir(p8);
+  // Standard Windows profile directories always exist on a real machine;
+  // materialize them on C: so games probing AppData\Roaming never walk past root.
+  const bool flag_create = ((csidl | flags) & CSIDL_FLAG_CREATE) != 0;
+  ensure_dir(p8);
   utf8_to_utf16(p8, path_out, k_max_path);
   char line[160];
   snprintf(line, sizeof(line), "shell: SHGetFolderPathW csidl=0x%x -> %s%s",
-           csidl, p8, (flags & CSIDL_FLAG_CREATE) ? " (created)" : "");
+           csidl, p8, flag_create ? " (created)" : "");
   log_line(line);
   return S_OK_;
 }
@@ -155,7 +159,8 @@ int TRT_GUEST_ABI shell_SHGetFolderPathA(void* hwnd, u32 csidl, void* token,
     log_line(line);
     return E_FAIL_;
   }
-  if (flags & CSIDL_FLAG_CREATE) ensure_dir(path_out);
+  (void)flags;
+  ensure_dir(path_out);
   char line[160];
   snprintf(line, sizeof(line), "shell: SHGetFolderPathA csidl=0x%x -> %s",
            csidl, path_out);

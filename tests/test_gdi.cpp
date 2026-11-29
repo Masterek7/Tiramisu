@@ -557,6 +557,67 @@ int main(int argc, char** argv) {
                 logfonta[28] == 'A' && logfonta[31] == 'a',
             "GetObjectA(font) -> LOGFONTA with the face name");
 
+      // Stock font / brush query tests: Qt 6 and Win32 UI toolkits query
+      // GetStockObject(DEFAULT_GUI_FONT) and expect GetObjectW/A to fill the
+      // font record. Stock objects must answer without a GDI_HANDLE_TAG lookup.
+      using fn_getstock = void*(TRT_GUEST_ABI*)(i32);
+      auto p_stock = (fn_getstock)resolve_gdi("GetStockObject");
+      CHECK(p_stock != nullptr, "gdi32!GetStockObject resolves");
+      if (p_stock) {
+        void* hgui = p_stock(17);  // DEFAULT_GUI_FONT
+        CHECK(hgui != nullptr, "GetStockObject(DEFAULT_GUI_FONT) returns non-null");
+        auto p_getobjw = (fn_getobj)resolve_gdi("GetObjectW");
+        if (p_getobjw) {
+          u8 lfgui[92] = {};
+          CHECK(p_getobjw(hgui, 92, lfgui) == 92,
+                "GetObjectW on DEFAULT_GUI_FONT fills LOGFONTW");
+          CHECK(*(i32*)(lfgui + 0) == -12, "DEFAULT_GUI_FONT lfHeight is -12");
+          CHECK(*(i32*)(lfgui + 16) == 400, "DEFAULT_GUI_FONT lfWeight is 400");
+          CHECK(lfgui[23] == 1, "DEFAULT_GUI_FONT lfCharSet is DEFAULT_CHARSET");
+        }
+        u8 lfgui_a[60] = {};
+        CHECK(p_getobj(hgui, 60, lfgui_a) == 60,
+              "GetObjectA on DEFAULT_GUI_FONT fills LOGFONTA");
+        CHECK(strcmp((const char*)(lfgui_a + 28), "Segoe UI") == 0,
+              "DEFAULT_GUI_FONT face name is Segoe UI");
+
+        void* hwhite = p_stock(0);  // WHITE_BRUSH
+        u8 lb[16] = {};
+        auto p_getobjw2 = (fn_getobj)resolve_gdi("GetObjectW");
+        CHECK(p_getobjw2 && p_getobjw2(hwhite, 16, lb) == 16 &&
+                  *(u32*)(lb + 4) == 0x00FFFFFFu,
+              "GetObjectW on WHITE_BRUSH fills LOGBRUSH with 0x00FFFFFF");
+      }
+
+      // Non-client metrics: Qt 6 QWindowsFontDatabase requires
+      // SystemParametersInfoW(SPI_GETNONCLIENTMETRICS) to discover system fonts.
+      using fn_spi_w = int(TRT_STDCALL*)(u32, u32, void*, u32);
+      auto p_spiw = (fn_spi_w)resolve_user32("SystemParametersInfoW");
+      auto p_spia = (fn_spi_w)resolve_user32("SystemParametersInfoA");
+      CHECK(p_spiw != nullptr && p_spia != nullptr,
+            "user32!SystemParametersInfoW/A resolve");
+      if (p_spiw && p_spia) {
+        u8 ncm[504] = {};
+        *(u32*)ncm = 504;
+        CHECK(p_spiw(0x0029, 504, ncm, 0) == 1,
+              "SystemParametersInfoW(SPI_GETNONCLIENTMETRICS) succeeds");
+        CHECK(*(i32*)(ncm + 4) == 1, "NONCLIENTMETRICSW iBorderWidth is 1");
+        CHECK(*(i32*)(ncm + 408) == -12,
+              "NONCLIENTMETRICSW lfMessageFont.lfHeight is -12");
+
+        u8 ncma[344] = {};
+        *(u32*)ncma = 344;
+        CHECK(p_spia(0x0029, 344, ncma, 0) == 1,
+              "SystemParametersInfoA(SPI_GETNONCLIENTMETRICS) succeeds");
+        CHECK(strcmp((const char*)(ncma + 4 + 20 + 60 + 8 + 60 + 8 + 60 + 60 + 28),
+                     "Segoe UI") == 0,
+              "NONCLIENTMETRICSA lfMessageFont.lfFaceName is Segoe UI");
+
+        int smoothing = 0;
+        CHECK(p_spiw(0x006E, 0, &smoothing, 0) == 1 && smoothing == 1,
+              "SystemParametersInfoW(SPI_GETFONTSMOOTHING) reports enabled");
+      }
+
       u8 cs[32] = {};
       CHECK(p_tci((void*)(uintptr_t)1252, cs, 2) == 1 &&
                 *(u32*)(cs + 0) == 0 && *(u32*)(cs + 4) == 1252,

@@ -1011,6 +1011,7 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         // BotWRecomp / Unity IL2CPP / Cuphead discovered gaps
         {"kernel32","QueryFullProcessImageNameW",4},
         {"kernel32","QueryFullProcessImageNameA",4},
+        {"ntdll","NtOpenFile",6},{"ntdll","ZwOpenFile",6},
         {"ntdll","NtQueryDirectoryFile",11},
         {"ntdll","ZwQueryDirectoryFile",11},
         {"ntdll","NtQueryDirectoryFileEx",10},
@@ -1814,10 +1815,118 @@ static void* x86_resolve_dynamic(const char* module, const char* symbol,
     return nullptr;
 }
 
+static bool x86_nt_span(x86_context* ctx, u32 address, u32 count) {
+    return address != 0 && count != 0 && uint64_t(address) + count <= 0x100000000ull &&
+           x86_span_mapped(ctx, address, count);
+}
+
+struct x86_nt_wide {
+    u16 length, maximum;
+    const u16* buffer;
+};
+
+static bool x86_nt_read_wide(x86_context* ctx, u32 address, x86_nt_wide* dest) {
+    if (!x86_nt_span(ctx, address, 8)) return false;
+    dest->length = x86_mem_read16(ctx, address);
+    dest->maximum = x86_mem_read16(ctx, address + 2);
+    const u32 text = x86_mem_read32(ctx, address + 4);
+    dest->buffer = nullptr;
+    if (!dest->length) return true;
+    if (!x86_nt_span(ctx, text, dest->length)) return false;
+    dest->buffer = reinterpret_cast<const u16*>(ctx->mem.base + text);
+    return true;
+}
+
+static int x86_nt_file32(x86_context* ctx, const char* module, const char* symbol,
+                         const u32* args, u32* out) {
+    if (!mod_eq(module, "ntdll")) return 0;
+    const bool query = sym_eq(symbol, "NtQueryDirectoryFile") ||
+                       sym_eq(symbol, "ZwQueryDirectoryFile");
+    const bool query_ex = sym_eq(symbol, "NtQueryDirectoryFileEx") ||
+                          sym_eq(symbol, "ZwQueryDirectoryFileEx");
+    const bool open = sym_eq(symbol, "NtOpenFile") || sym_eq(symbol, "ZwOpenFile");
+    if (!query && !query_ex && !open && !sym_eq(symbol, "NtCreateFile")) return 0;
+    constexpr u32 invalid = 0xC000000Du;
+    const u32 iosb_address = args[(query || query_ex) ? 4 : 3];
+    if (!x86_nt_span(ctx, iosb_address, 8)) { *out = invalid; return 1; }
+    struct { u64 status, information; } iosb{invalid, 0};
+    const auto finish = [&] {
+        x86_mem_write32(ctx, iosb_address, static_cast<u32>(iosb.status));
+        x86_mem_write32(ctx, iosb_address + 4, static_cast<u32>(iosb.information));
+        *out = static_cast<u32>(iosb.status);
+        return 1;
+    };
+    auto* target = trt_resolve_export("ntdll.dll", symbol, 0);
+    if (!target) { iosb.status = 0xC0000002u; return finish(); }
+    auto handle = [](u32 value) { return reinterpret_cast<void*>(uintptr_t(value)); };
+    if (query || query_ex) {
+        x86_nt_wide mask{};
+        if (!x86_nt_span(ctx, args[5], args[6]) ||
+            (args[9] && !x86_nt_read_wide(ctx, args[9], &mask))) return finish();
+        auto* buffer = ctx->mem.base + args[5];
+        if (query_ex) {
+            using fn = u32 (TRT_GUEST_ABI *)(void*, void*, void*, void*, void*, void*,
+                                              u32, u32, u32, const void*);
+            iosb.status = reinterpret_cast<fn>(target)(
+                handle(args[0]), handle(args[1]), handle(args[2]), nullptr, &iosb, buffer,
+                args[6], args[7], args[8], args[9] ? &mask : nullptr);
+        } else {
+            using fn = u32 (TRT_GUEST_ABI *)(void*, void*, void*, void*, void*, void*,
+                                              u32, u32, u8, const void*, u8);
+            iosb.status = reinterpret_cast<fn>(target)(
+                handle(args[0]), handle(args[1]), handle(args[2]), nullptr, &iosb, buffer,
+                args[6], args[7], static_cast<u8>(args[8]), args[9] ? &mask : nullptr,
+                static_cast<u8>(args[10]));
+        }
+        return finish();
+    }
+
+    if (!x86_nt_span(ctx, args[0], 4) || !x86_nt_span(ctx, args[2], 24) ||
+        x86_mem_read32(ctx, args[2]) < 24) return finish();
+    x86_mem_write32(ctx, args[0], 0);
+    x86_nt_wide path{};
+    if (!x86_nt_read_wide(ctx, x86_mem_read32(ctx, args[2] + 8), &path))
+        return finish();
+    struct attributes {
+        u32 length;
+        void* root;
+        x86_nt_wide* path;
+        u32 flags;
+        void* security;
+        void* qos;
+    } attributes{sizeof(struct attributes), handle(x86_mem_read32(ctx, args[2] + 4)),
+                 &path, x86_mem_read32(ctx, args[2] + 12), nullptr, nullptr};
+    void* result = nullptr;
+    if (open) {
+        using fn = u32 (TRT_GUEST_ABI *)(void**, u32, void*, void*, u32, u32);
+        iosb.status = reinterpret_cast<fn>(target)(
+            &result, args[1], &attributes, &iosb, args[4], args[5]);
+    } else {
+        const i64* allocation = nullptr;
+        void* ea = nullptr;
+        if (args[4]) {
+            if (!x86_nt_span(ctx, args[4], sizeof(i64))) return finish();
+            allocation = reinterpret_cast<const i64*>(ctx->mem.base + args[4]);
+        }
+        if (args[10]) {
+            if (!x86_nt_span(ctx, args[9], args[10])) return finish();
+            ea = ctx->mem.base + args[9];
+        }
+        using fn = u32 (TRT_GUEST_ABI *)(void**, u32, void*, void*, const i64*,
+                                          u32, u32, u32, u32, void*, u32);
+        iosb.status = reinterpret_cast<fn>(target)(
+            &result, args[1], &attributes, &iosb, allocation, args[5], args[6],
+            args[7], args[8], ea, args[10]);
+    }
+    x86_mem_write32(ctx, args[0], static_cast<u32>(uintptr_t(result)));
+    return finish();
+}
+
 static int x86_pe32_runtime(x86_context* ctx, const char* module,
                             const char* symbol, const uint32_t* args,
                             uint32_t* out) {
     if (!ctx->mem.base) return 0;  // 64-bit guest: the classic bridges apply
+    if (x86_nt_file32(ctx, module, symbol, args, out)) return 1;
 
     if (mod_eq(module, "kernel32") && sym_eq(symbol, "ExitProcess")) {
         // An emulated guest can exit without ending the hosting UWP app.

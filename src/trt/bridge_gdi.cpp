@@ -1409,7 +1409,41 @@ void* TRT_GUEST_ABI trt_GetCurrentObject(void* hdc, u32 type) {
 }
 
 int TRT_GUEST_ABI trt_GetObjectW(void* handle, int cap, void* out) {
-  gdi_obj* o = obj_by_handle((u32)(uintptr_t)handle);
+  const u32 h = (u32)(uintptr_t)handle;
+  // Handle stock font objects (OEM_FIXED_FONT=10, ANSI_FIXED_FONT=11, ANSI_VAR_FONT=12,
+  // SYSTEM_FONT=13, DEVICE_DEFAULT_FONT=14, SYSTEM_FIXED_FONT=16, DEFAULT_GUI_FONT=17)
+  if ((h >= 0x80000019u && h <= 0x8000001Eu) || h == 0x80000020u || h == 0x80000021u) {
+    constexpr int k_logfontw_bytes = 92;
+    if (!out) return k_logfontw_bytes;
+    if (cap < k_logfontw_bytes) return 0;
+    u8* d = (u8*)out;
+    memset(d, 0, k_logfontw_bytes);
+    *(i32*)(d + 0) = -12;  // lfHeight
+    *(i32*)(d + 4) = 0;    // lfWidth
+    *(i32*)(d + 16) = 400; // lfWeight (FW_NORMAL)
+    d[23] = 1;             // lfCharSet (DEFAULT_CHARSET)
+    d[26] = 5;             // lfQuality (CLEARTYPE_QUALITY)
+    const wchar_t* face = L"Segoe UI";
+    u16* dst_face = (u16*)(d + 28);
+    for (int i = 0; face[i] && i < 31; ++i) dst_face[i] = (u16)face[i];
+    return k_logfontw_bytes;
+  }
+  // Handle stock brush objects (WHITE_BRUSH..BLACK_BRUSH, NULL_BRUSH, DC_BRUSH)
+  if ((h >= 0x80000010u && h <= 0x80000014u) || h == 0x80000005u || h == 0x80000022u) {
+    struct win64_logbrush {
+      u32 lbStyle;
+      u32 lbColor;
+      u64 lbHatch;
+    };
+    if (!out) return (int)sizeof(win64_logbrush);
+    if (cap < (int)sizeof(win64_logbrush)) return 0;
+    win64_logbrush* b = (win64_logbrush*)out;
+    b->lbStyle = (h == 0x80000005u) ? 1 : 0;  // BS_HOLLOW / BS_SOLID
+    b->lbColor = obj_color(handle, 0);
+    b->lbHatch = 0;
+    return (int)sizeof(win64_logbrush);
+  }
+  gdi_obj* o = obj_by_handle(h);
   if (!o) return 0;
   if (o->type == TRT_GDI_OBJ_BITMAP) {
     // Win64 BITMAP struct is 32 bytes: bmType(4), bmWidth(4), bmHeight(4),
@@ -1445,7 +1479,26 @@ int TRT_GUEST_ABI trt_GetObjectW(void* handle, int cap, void* out) {
 // part, lfFaceName[32] as bytes). Putty queries its font this way and a
 // fail-visible 0 makes it fall back to bogus metrics.
 int TRT_GUEST_ABI trt_GetObjectA(void* handle, int cap, void* out) {
-  gdi_obj* o = obj_by_handle((u32)(uintptr_t)handle);
+  const u32 h = (u32)(uintptr_t)handle;
+  if ((h >= 0x80000019u && h <= 0x8000001Eu) || h == 0x80000020u || h == 0x80000021u) {
+    constexpr int k_logfonta_bytes = 60;
+    if (!out) return k_logfonta_bytes;
+    if (cap < k_logfonta_bytes) return 0;
+    u8* d = (u8*)out;
+    memset(d, 0, k_logfonta_bytes);
+    *(i32*)(d + 0) = -12;  // lfHeight
+    *(i32*)(d + 4) = 0;    // lfWidth
+    *(i32*)(d + 16) = 400; // lfWeight
+    d[23] = 1;             // lfCharSet
+    d[26] = 5;             // lfQuality
+    const char* face = "Segoe UI";
+    for (int i = 0; face[i] && i < 31; ++i) d[28 + i] = (u8)face[i];
+    return k_logfonta_bytes;
+  }
+  if ((h >= 0x80000010u && h <= 0x80000014u) || h == 0x80000005u || h == 0x80000022u) {
+    return trt_GetObjectW(handle, cap, out);
+  }
+  gdi_obj* o = obj_by_handle(h);
   if (o && o->type == TRT_GDI_OBJ_BITMAP) return trt_GetObjectW(handle, cap, out);
   if (o && o->type == TRT_GDI_OBJ_FONT) {
     constexpr int k_logfonta_bytes = 60;
