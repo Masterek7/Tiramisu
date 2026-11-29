@@ -469,7 +469,7 @@ XINPUT_GAMEPAD keyboard_as_controller() {
 }
 
 void poll_host_gamepads(XINPUT_STATE* pad0_out, bool* pad0_ok_out,
-                        bool starting_guest = false) {
+                        bool starting_guest = false, bool* activity_out = nullptr) {
   XINPUT_STATE states[4]{};
   bool available[4]{};
   int first = -1;
@@ -479,6 +479,18 @@ void poll_host_gamepads(XINPUT_STATE* pad0_out, bool* pad0_ok_out,
   }
   if (pad0_out) *pad0_out = first >= 0 ? states[first] : XINPUT_STATE{};
   if (pad0_ok_out) *pad0_ok_out = first >= 0;
+  if (activity_out) {
+    static u32 previous[4]{};
+    *activity_out = false;
+    for (DWORD idx = 0; idx < 4; ++idx) {
+      const auto& pad = states[idx].Gamepad;
+      const u32 active = available[idx] ? longan::gamepad_activity_mask(
+          pad.wButtons, pad.sThumbLX, pad.sThumbLY, pad.sThumbRX, pad.sThumbRY,
+          pad.bLeftTrigger, pad.bRightTrigger) : 0;
+      *activity_out |= longan::new_gamepad_activity(previous[idx], active);
+      previous[idx] = active;
+    }
+  }
 
   // The launcher uses the first available physical controller. The guest
   // retains Windows slot numbers and has one translation route at a time.
@@ -2350,7 +2362,6 @@ struct tiramisu_host
                              static_cast<int>(sc.height / 2));
 
     m_kd = window.KeyDown([](CoreWindow const&, KeyEventArgs const& a) {
-      g_controller_active.store(false);
       if (g_native_input.keyboard_active() && g_guest_running.load()) return;
       static bool logged = false;
       if (!logged) {
@@ -2358,6 +2369,7 @@ struct tiramisu_host
         longan::log_line("input: physical keyboard event received");
       }
       const auto s = a.KeyStatus();
+      if (!s.WasKeyDown) g_controller_active.store(false);
       const u16 vk = disambiguate_modifier_vk((u16)a.VirtualKey(),
                                               (u16)s.ScanCode,
                                               s.IsExtendedKey);
@@ -2472,9 +2484,11 @@ struct tiramisu_host
       const bool focused = a.WindowActivationState() != CoreWindowActivationState::Deactivated;
       longan::log_line(focused ? "input: CoreWindow activated" : "input: CoreWindow deactivated");
       g_input_focused = focused;
-      if (!focused) {
-        trt_input_release_all();
+      if (focused) {
+        g_native_input.resume();
+      } else {
         g_native_input.suspend();
+        trt_input_release_all();
       }
       if (g_guest_running.load()) {
         trt_msg_post(0x001Cu /*WM_ACTIVATEAPP*/, focused ? 1 : 0, 0);
@@ -3114,7 +3128,7 @@ struct tiramisu_host
             }
           }
           const u16 vk = disambiguate_modifier_vk(raw_vk, scan, ext);
-          g_controller_active.store(false);
+          if (!status.WasKeyDown) g_controller_active.store(false);
           g_interceptor_kbd_active.store(true);
           g_native_input.notify_interceptor_key(vk);
           g_native_input.notify_interceptor_key(raw_vk);
@@ -3150,7 +3164,6 @@ struct tiramisu_host
             }
           }
           const u16 vk = disambiguate_modifier_vk(raw_vk, scan, ext);
-          g_controller_active.store(false);
           g_interceptor_kbd_active.store(true);
           g_native_input.notify_interceptor_key(vk);
           g_native_input.notify_interceptor_key(raw_vk);
@@ -3258,7 +3271,8 @@ struct tiramisu_host
       // ---- controller & keyboard launcher navigation ----
       XINPUT_STATE xs{};
       bool pad_ok = false;
-      poll_host_gamepads(&xs, &pad_ok);
+      bool pad_activity = false;
+      poll_host_gamepads(&xs, &pad_ok, false, &pad_activity);
       {
         static bool d_up = false, d_dn = false, d_lt = false, d_rt = false,
                     a_btn = false, b_btn = false, x_btn = false, y_btn = false,
@@ -3281,7 +3295,15 @@ struct tiramisu_host
         // Adaptive Controller vs KBM detection + CoreWindow::PointerPosition + Win32 GetCursorPos fallback:
         const ULONGLONG now_input_ms = GetTickCount64();
         if (g_input_focused) {
-          if (g_native_input.mouse_active_recent(300)) record_physical_pointer(now_input_ms);
+          static ULONGLONG last_native_mouse = 0, last_native_key = 0;
+          const auto native_mouse = g_native_input.last_mouse_activity();
+          const auto native_key = g_native_input.last_keyboard_activity();
+          if (native_mouse && native_mouse != last_native_mouse)
+            record_physical_pointer(now_input_ms);
+          if (native_key && native_key != last_native_key)
+            g_controller_active.store(false);
+          last_native_mouse = native_mouse;
+          last_native_key = native_key;
           const bool relative_active = relative_pointer_active(now_input_ms);
           const bool native_buttons = g_native_input.mouse_active_recent(300);
           bool core_pointer_recent = longan::pointer_event_recent(
@@ -3382,34 +3404,8 @@ struct tiramisu_host
           g_host_mouse_present.store(true);
           longan::log_line("input: mouse connected -> hardware pointer active");
         }
-        if (g_native_input.mouse_active_recent(300) || g_native_input.keyboard_active() ||
-            (!pad_ok && (g_native_input.mouse_connected() ||
-                         g_native_input.keyboard_connected()))) {
-          g_controller_active.store(false);
-        }
-        // Any keyboard launcher key switches to KBM mode
-        if (launcher_key(0x09) || launcher_key(0x0D) || launcher_key(0x1B) ||
-            launcher_key(0x20) || launcher_key(0x25) || launcher_key(0x26) ||
-            launcher_key(0x27) || launcher_key(0x28) || launcher_key('W') ||
-            launcher_key('A') || launcher_key('S') || launcher_key('D')) {
-          g_controller_active.store(false);
-        }
-        // Real gamepad input switches back to Controller mode (high stick
-        // threshold of 20000 prevents stick drift from hiding the mouse cursor)
-        if (pad_ok) {
-          const bool pad_input =
-              (b != 0) ||
-              std::abs((int)xs.Gamepad.sThumbLX) > 20000 ||
-              std::abs((int)xs.Gamepad.sThumbLY) > 20000 ||
-              std::abs((int)xs.Gamepad.sThumbRX) > 20000 ||
-              std::abs((int)xs.Gamepad.sThumbRY) > 20000 ||
-              xs.Gamepad.bLeftTrigger > 80 ||
-              xs.Gamepad.bRightTrigger > 80;
-          if (pad_input) g_controller_active.store(true);
-        } else {
-          // If no controller is connected at all, default to KBM + visible cursor!
-          g_controller_active.store(false);
-        }
+        if (!pad_ok) g_controller_active.store(false);
+        else if (pad_activity) g_controller_active.store(true);
         longan::ui_set_input_mode(g_controller_active.load(), pad_ok);
         {
           int pmx = -1000, pmy = -1000;
