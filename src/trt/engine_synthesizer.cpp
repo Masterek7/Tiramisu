@@ -969,6 +969,10 @@ static bool select_guest_executable(const std::string& base_dir,
                                cand.rel_path.find("bin\\win64") != std::string::npos)) {
       cand.score += 200;
     }
+    if (stem_low == "factorio" && (cand.rel_path.find("bin/x64") != std::string::npos ||
+                                   cand.rel_path.find("bin\\x64") != std::string::npos)) {
+      cand.score += 200;
+    }
 
     // Prefer root or 1-level deep binaries
     if (cand.depth == 0) cand.score += 80;
@@ -1772,6 +1776,27 @@ extern "C" int trt_engine_write_user_settings(const trt_engine_profile* prof,
     }
     if (out_path && out_path_cap) snprintf(out_path, out_path_cap, "%s", file.c_str());
     ++wrote;
+
+    // Ensure XInput.ForceControllerStateUpdate=1 is set in Engine.ini so
+    // Unreal polls gamepads continuously without requiring a WM_DEVICECHANGE
+    // notification broadcast (which the sandbox container does not dispatch).
+    const std::string engine_ini = path_join(dir, "Engine.ini");
+    bool has_xinput_force = false;
+    if (FILE* fe_read = fopen(engine_ini.c_str(), "rb")) {
+      char ebuf[2048];
+      size_t er = fread(ebuf, 1, sizeof(ebuf) - 1, fe_read);
+      fclose(fe_read);
+      ebuf[er] = '\0';
+      if (strstr(ebuf, "ForceControllerStateUpdate") != nullptr) {
+        has_xinput_force = true;
+      }
+    }
+    if (!has_xinput_force) {
+      if (FILE* fe_app = fopen(engine_ini.c_str(), "a+")) {
+        fprintf(fe_app, "\n[SystemSettings]\nXInput.ForceControllerStateUpdate=1\n");
+        fclose(fe_app);
+      }
+    }
   }
   if (wrote) {
     char line[600];

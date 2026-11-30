@@ -1288,6 +1288,49 @@ int main() {
     CHECK(py_rc == 0, "tools/dxil_lower.py modified MD5 container validator hash executes cleanly");
   }
 
+  // == 22. Title Profiles, Factorio Discovery & Unreal Engine.ini Synthesis ==
+  {
+    printf("\n== 22. Title Profiles, Factorio Discovery & Unreal Engine.ini Synthesis ==\n");
+
+    // 1. Factorio (AppID 427520, bin/x64/factorio.exe)
+    const std::string fac_root = "tests/out/fixture_factorio";
+    std::filesystem::remove_all(fac_root);
+    std::filesystem::create_directories(fac_root + "/bin/x64");
+    make_pe_with_imports(fac_root + "/bin/x64/factorio.exe", 0x20b, {"kernel32.dll", "d3d11.dll"});
+    make_fake_file(fac_root + "/steam_appid.txt", "427520\n");
+    trt_engine_profile prof_fac{};
+    CHECK(trt_synthesize_engine(fac_root.c_str(), nullptr, &prof_fac), "synthesize Factorio");
+    CHECK(prof_fac.main_exe_rel == "bin/x64/factorio.exe" || prof_fac.main_exe_rel == "bin\\x64\\factorio.exe",
+          "Factorio candidate discovery picks bin/x64/factorio.exe");
+    CHECK(prof_fac.preferred_gfx == TRT_GFX_D3D11, "Factorio prefers D3D11");
+
+    // 2. Unreal Engine.ini XInput controller polling synthesis
+    const std::string ue_c = "tests/out/fixture_ue_c";
+    std::filesystem::remove_all(ue_c);
+    std::filesystem::create_directories(ue_c);
+    trt_engine_profile prof_ue{};
+    prof_ue.engine_type = TRT_ENGINE_UNREAL;
+    prof_ue.game_name = "TestUEGame";
+    prof_ue.screen_width = 1280;
+    prof_ue.screen_height = 720;
+    prof_ue.fullscreen = false;
+
+    char out_path[1024] = {};
+    int wrote = trt_engine_write_user_settings(&prof_ue, ue_c.c_str(), out_path, sizeof(out_path));
+    CHECK(wrote > 0, "trt_engine_write_user_settings writes platform user settings");
+
+    const std::string ue_ini_path = ue_c + "/Users/Player/AppData/Local/TestUEGame/Saved/Config/Windows/Engine.ini";
+    FILE* fe = fopen(ue_ini_path.c_str(), "rb");
+    CHECK(fe != nullptr, "Engine.ini synthesized under Saved/Config/Windows");
+    if (fe) {
+      char buf[1024] = {};
+      fread(buf, 1, sizeof(buf) - 1, fe);
+      fclose(fe);
+      CHECK(strstr(buf, "XInput.ForceControllerStateUpdate=1") != nullptr,
+            "Engine.ini contains XInput.ForceControllerStateUpdate=1");
+    }
+  }
+
   printf("ALL ENGINE SYNTHESIZER CHECKS PASSED CLEANLY.\n");
   return 0;
 }

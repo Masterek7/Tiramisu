@@ -584,10 +584,211 @@ bool settings_write_user_profile(const std::string& dir, const std::string& text
   return write_ini_atomic(profile_path(dir), text);
 }
 
+std::string settings_title_preset_ini(uint32_t app_id, const std::string& title_name) {
+  std::string lower;
+  lower.reserve(title_name.size());
+  for (char c : title_name)
+    lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+
+  auto contains = [&](const char* needle) {
+    return lower.find(needle) != std::string::npos;
+  };
+
+  // 1. Half-Life (AppID 70, GoldSrc)
+  if (app_id == 70 || (contains("half-life") && !contains("half-life 2") && !contains("hl2")) || lower == "hl") {
+    return "default_input=pad2kbm\n"
+           "launch_args=\"-game valve -soft -condebug -novid -w 1280 -h 720\"\n";
+  }
+
+  // 2. Half-Life 2 (AppID 220, Source)
+  if (app_id == 220 || contains("half-life 2") || contains("hl2")) {
+    return "default_input=pad2kbm\n"
+           "launch_args=\"-game hl2 -condebug -novid\"\n"
+           "frame_rate_cap=0\n";
+  }
+
+  // 3. Portal (AppID 400, Source)
+  if (app_id == 400 || contains("portal")) {
+    return "default_input=pad2kbm\n"
+           "launch_args=\"-game portal -condebug -novid\"\n";
+  }
+
+  // 4. Garry's Mod (AppID 4000, Source)
+  if (app_id == 4000 || contains("garry's mod") || contains("gmod")) {
+    return "default_input=pad2kbm\n"
+           "launch_args=\"-condebug --single-process --no-sandbox\"\n";
+  }
+
+  // 5. Super Fancy Pants Adventure (AppID 668210, Adobe AIR)
+  if (app_id == 668210 || contains("fancy pants") || contains("sfpa")) {
+    return "default_input=controller\n"
+           "frame_rate_cap=60\n";
+  }
+
+  // 6. 20XX (AppID 322110, Adobe AIR)
+  if (app_id == 322110 || contains("20xx")) {
+    return "default_input=controller\n"
+           "frame_rate_cap=60\n";
+  }
+
+  // 7. Ghost of Tsushima (AppID 2215430, D3D12 modern port)
+  if (app_id == 2215430 || contains("tsushima")) {
+    return "launch_args=\"-nolauncher\"\n"
+           "texture_quality=2\n"
+           "memory_budget_mb=5120\n"
+           "frame_rate_cap=30\n";
+  }
+
+  // 8. Marvel's Spider-Man Remastered (AppID 1817070, D3D12 modern port)
+  if (app_id == 1817070 || contains("spider-man") || contains("spiderman")) {
+    return "launch_args=\"-nolauncher\"\n"
+           "memory_budget_mb=5120\n";
+  }
+
+  // 9. Fears to Fathom - Scratch Creek (AppID 4121170, Unity D3D12)
+  if (app_id == 4121170 || contains("scratch creek")) {
+    return "launch_args=\"-force-d3d12\"\n";
+  }
+
+  // 10. RV There Yet? (AppID 3949040, Unreal Engine)
+  if (app_id == 3949040 || contains("rv there yet")) {
+    return "launch_args=\"-dx11\"\n";
+  }
+
+  // 11. Cheese Rolling (AppID 3809440, Unity x64)
+  if (app_id == 3809440 || contains("cheese rolling") || contains("cheeserolling")) {
+    return "frame_rate_cap=60\n";
+  }
+
+  // 12. Lethal Company (AppID 1966720, Unity x64)
+  if (app_id == 1966720 || contains("lethal company")) {
+    return "frame_rate_cap=60\n";
+  }
+
+  // 13. R.E.P.O. (AppID 3241660, Unity x64)
+  if (app_id == 3241660 || contains("repo") || contains("r.e.p.o.")) {
+    return "frame_rate_cap=60\n";
+  }
+
+  // 14. Gang Beasts (AppID 285900, Unity x64)
+  if (app_id == 285900 || contains("gang beasts")) {
+    return "default_input=controller\n"
+           "frame_rate_cap=60\n";
+  }
+
+  // 15. MECCHA CHAMELEON (AppID 4704690)
+  if (app_id == 4704690 || contains("meccha chameleon")) {
+    return "frame_rate_cap=0\n";
+  }
+
+  // 16. Factorio (AppID 427520, Custom Native D3D11)
+  if (app_id == 427520 || contains("factorio")) {
+    return "frame_rate_cap=60\n"
+           "default_input=controller\n";
+  }
+
+  // 17. The Long Drive (AppID 1017180, Unity x64)
+  if (app_id == 1017180 || contains("the long drive")) {
+    return "texture_quality=2\n"
+           "memory_budget_mb=4096\n";
+  }
+
+  // 18. Transience (AppID 2124100, Unity x64)
+  if (app_id == 2124100 || contains("transience")) {
+    return "texture_quality=2\n"
+           "memory_budget_mb=4096\n";
+  }
+
+  // 19. Dead as Disco (AppID 3763830, Unity x64)
+  if (app_id == 3763830 || contains("dead as disco")) {
+    return "frame_rate_cap=60\n";
+  }
+
+  // 20. Muck (AppID 1625450, Unity x64)
+  if (app_id == 1625450 || contains("muck")) {
+    return "frame_rate_cap=60\n";
+  }
+
+  // 21. RACCOIN (Unity 6 IL2CPP)
+  if (contains("raccoin")) {
+    return "memory_budget_mb=4096\n"
+           "os_build=19045\n"
+           "frame_rate_cap=60\n";
+  }
+
+  // 22. Celeste (XNA / Mono)
+  if (contains("celeste")) {
+    return "fsb_decode=1\n"
+           "default_input=controller\n";
+  }
+
+  // 23. Cuphead (Unity 5.6 D3D11)
+  if (contains("cuphead")) {
+    return "default_input=kbm\n"
+           "resolution_scale=100\n";
+  }
+
+  // 24. Ultra Pool
+  if (contains("ultra pool")) {
+    return "frame_rate_cap=60\n"
+           "resolution_scale=100\n";
+  }
+
+  return "";
+}
+
+static uint32_t settings_read_appid(const std::string& game_dir) {
+  if (game_dir.empty()) return 0;
+  const std::string path = game_dir + k_sep + "steam_appid.txt";
+  FILE* f = fopen(path.c_str(), "rb");
+  if (!f) return 0;
+  char buf[64];
+  size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+  fclose(f);
+  buf[n] = '\0';
+  size_t start = 0;
+  while (start < n && std::isspace(static_cast<unsigned char>(buf[start]))) ++start;
+  size_t end = n;
+  while (end > start && std::isspace(static_cast<unsigned char>(buf[end - 1]))) --end;
+  if (start >= end || end - start > 10) return 0;
+  uint64_t aid = 0;
+  for (size_t i = start; i < end; ++i) {
+    if (!std::isdigit(static_cast<unsigned char>(buf[i]))) return 0;
+    aid = aid * 10 + (buf[i] - '0');
+  }
+  if (aid == 480 || aid > UINT32_MAX) return 0;
+  return static_cast<uint32_t>(aid);
+}
+
 int settings_load_profile(const std::string& game_dir, const std::string& user_profile_dir) {
-  auto profile = settings_read_user_profile(game_dir);
-  if (!user_profile_dir.empty() && user_profile_dir != game_dir)
-    profile += '\n' + settings_read_user_profile(user_profile_dir);
+  uint32_t app_id = 0;
+  std::string folder_name;
+  if (!game_dir.empty()) {
+    app_id = settings_read_appid(game_dir);
+    size_t last_sep = game_dir.find_last_of("/\\");
+    if (last_sep != std::string::npos && last_sep + 1 < game_dir.size()) {
+      folder_name = game_dir.substr(last_sep + 1);
+    } else {
+      folder_name = game_dir;
+    }
+  }
+
+  std::string profile = settings_title_preset_ini(app_id, folder_name);
+  if (!profile.empty() && profile.back() != '\n') profile += '\n';
+
+  const auto game_prof = settings_read_user_profile(game_dir);
+  if (!game_prof.empty()) {
+    profile += game_prof;
+    if (profile.back() != '\n') profile += '\n';
+  }
+  if (!user_profile_dir.empty() && user_profile_dir != game_dir) {
+    const auto user_prof = settings_read_user_profile(user_profile_dir);
+    if (!user_prof.empty()) {
+      profile += user_prof;
+      if (profile.back() != '\n') profile += '\n';
+    }
+  }
+
   std::lock_guard<std::mutex> lock(g_mu);
   g_profile_ini = std::move(profile);
   g_env_ini = settings_environment_ini();
@@ -608,16 +809,26 @@ int settings_write_profile_stub(const std::string& dir,
   text += "# Tiramisu per-title overrides — " + title + "\n";
   text += "# Applied on top of settings.ini for this title only. Missing keys\n";
   text += "# keep the global value, so this file can stay short.\n";
-  text += "\n# Arguments passed to the game (beats the synthesizer's guesses).\n";
-  text += "# launch_args=\n";
-  text += "\n# Any settings.ini key works here, for example:\n";
-  text += "# resolution_scale=100\n";
-  text += "# frame_rate_cap=60\n";
-  text += "# default_input=auto\n";
-  text += "# input_deadzone=15\n";
-  text += "# audio_buffer_ms=20\n";
-  text += "# vsync=1\n";
-  text += "# win11_personality=0\n";
+
+  const std::string preset = settings_title_preset_ini(0, title);
+  if (!preset.empty()) {
+    text += "\n# Verified optimal profile settings for this title:\n";
+    text += preset;
+    text += "\n# Additional optional overrides:\n";
+    text += "# vsync=1\n";
+    text += "# win11_personality=0\n";
+  } else {
+    text += "\n# Arguments passed to the game (beats the synthesizer's guesses).\n";
+    text += "# launch_args=\n";
+    text += "\n# Any settings.ini key works here, for example:\n";
+    text += "# resolution_scale=100\n";
+    text += "# frame_rate_cap=60\n";
+    text += "# default_input=auto\n";
+    text += "# input_deadzone=15\n";
+    text += "# audio_buffer_ms=20\n";
+    text += "# vsync=1\n";
+    text += "# win11_personality=0\n";
+  }
   return write_ini_atomic(path, text) ? 1 : -1;
 }
 

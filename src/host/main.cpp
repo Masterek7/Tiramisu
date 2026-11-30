@@ -4651,6 +4651,25 @@ int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             longan::log_line(lc);
           }
         });
+    winrt::Windows::ApplicationModel::Core::CoreApplication::EnteredBackground(
+        [](auto&&, auto&&) {
+          trt_input_release_all();
+          {
+            char lc[256];
+            snprintf(lc, sizeof(lc), "lifecycle: entered background - inputs released game=%s",
+                     g_running_game_name.empty() ? "(none)" : g_running_game_name.c_str());
+            longan::log_line(lc);
+          }
+        });
+    winrt::Windows::ApplicationModel::Core::CoreApplication::LeavingBackground(
+        [](auto&&, auto&&) {
+          {
+            char lc[256];
+            snprintf(lc, sizeof(lc), "lifecycle: leaving background game=%s",
+                     g_running_game_name.empty() ? "(none)" : g_running_game_name.c_str());
+            longan::log_line(lc);
+          }
+        });
   } catch (...) {
     longan::log_line("lifecycle: no CoreApplication suspend hook on this host");
   }

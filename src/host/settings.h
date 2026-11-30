@@ -9,6 +9,7 @@
 #ifndef TIRAMISU_SETTINGS_H
 #define TIRAMISU_SETTINGS_H
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -75,6 +76,10 @@ int settings_load(const std::string& local_state);
 // number of overrides applied. Values go through the same validation as the
 // ini, so a bad env value clamps instead of poisoning the session.
 int settings_apply_env();
+// Returns verified title-specific profile INI text for known titles
+// by Steam AppID or title name, or empty string if none.
+std::string settings_title_preset_ini(uint32_t app_id, const std::string& title_name);
+
 // Apply the game's profile, then its writable override, over global
 // settings. Environment overrides have final precedence. Returns the
 // number of profile and environment keys applied.
