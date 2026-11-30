@@ -865,6 +865,7 @@ const mod_default k_defaults[] = {
     {"dbgcore.dll", TRT_ROUTE_BUILTIN},   // STAGE 5: dump engine (same surface)
     {"dxcore.dll", TRT_ROUTE_BUILTIN},
     {"directxmath.dll", TRT_ROUTE_BUILTIN},
+    {"tbs.dll", TRT_ROUTE_BUILTIN},
 
     // ---- input: XInput (console = XINPUTUAP) ----
     {"xinput1_4.dll", TRT_ROUTE_SYSTEM},

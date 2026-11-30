@@ -1363,6 +1363,11 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         {"galaxy","?Utils@api@galaxy@@YAPEAVIUtils@12@XZ",0},
         {"galaxy","?Apps@api@galaxy@@YAPEAVIApps@12@XZ",0},
         {"galaxy","?Storage@api@galaxy@@YAPEAVIStorage@12@XZ",0},
+        // TPM Base Services (tbs.dll)
+        {"tbs","Tbsi_Context_Create",2},
+        {"tbs","Tbsip_Context_Close",1},
+        {"tbs","Tbsi_GetDeviceInfo",2},
+        {"tbs","Tbsi_Get_TCG_Log",3},
     };
     for (size_t i = 0; i < sizeof(k_args) / sizeof(k_args[0]); i++) {
         if (mod_eq(module, k_args[i].mod) && sym_eq(symbol, k_args[i].sym))

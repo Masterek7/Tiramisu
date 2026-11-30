@@ -8,6 +8,7 @@
 #include "../src/trt/trt.h"
 #include "../src/trt/pe.h"
 #include "../src/trt/images.h"
+#include "../src/trt/bridge_sys_extras.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1050,6 +1051,197 @@ int main() {
               json.find("\"probe\":\"invalid_image\"") != std::string::npos &&
               json.find("\"dependency_edges_omitted\": 0") != std::string::npos,
           "preflight persists dependency evidence in the launch profile");
+  }
+
+  printf("== 20. Comprehensive Engine Profiles & Title Tweaks ==\n");
+  {
+    // A. TPM Base Services (tbs.dll) & Crash Reporter dynamic deductions
+    CHECK(trt_dynamic_deduce_return_val("tbs.dll", "Tbsi_Context_Create") == 0x80284001u,
+          "Tbsi_Context_Create deduces TBS_E_TPM_NOT_FOUND (0x80284001)");
+    CHECK(trt_dynamic_deduce_return_val("tbs.dll", "Tbsi_GetDeviceInfo") == 0x80284001u,
+          "Tbsi_GetDeviceInfo deduces TBS_E_TPM_NOT_FOUND");
+    CHECK(trt_dynamic_deduce_return_val("tbs.dll", "Tbsi_Get_TCG_Log") == 0x80284001u,
+          "Tbsi_Get_TCG_Log deduces TBS_E_TPM_NOT_FOUND");
+    CHECK(trt_dynamic_deduce_return_val("tbs.dll", "Tbsip_Context_Close") == 0x80284001u,
+          "Tbsip_Context_Close deduces TBS_E_TPM_NOT_FOUND");
+    CHECK(trt_dynamic_deduce_return_val(nullptr, "crs_start_handler") == 0,
+          "crs_start_handler deduces 0 (false) to cleanly disable out-of-process crash reporters");
+
+    // B. tbs.dll BUILTIN runtime execution
+    trt_bridge_register_sys_extras();
+    typedef uint32_t (TRT_GUEST_ABI *pfn_tbs_create)(void*, void**);
+    typedef uint32_t (TRT_GUEST_ABI *pfn_tbs_info)(uint32_t, void*);
+    typedef uint32_t (TRT_GUEST_ABI *pfn_tbs_log)(void*, uint8_t*, uint32_t*);
+    typedef uint32_t (TRT_GUEST_ABI *pfn_tbs_close)(void*);
+
+    pfn_tbs_create fn_create = (pfn_tbs_create)trt_resolve_module(nullptr, "tbs.dll", "Tbsi_Context_Create", 0);
+    CHECK(fn_create != nullptr, "tbs.dll!Tbsi_Context_Create resolves BUILTIN");
+    void* dummy_ctx = (void*)(uintptr_t)0x12345678;
+    uint32_t ret_create = fn_create(nullptr, &dummy_ctx);
+    CHECK(ret_create == 0x80284001u && dummy_ctx == nullptr,
+          "Tbsi_Context_Create clears out-parameter context and returns TBS_E_TPM_NOT_FOUND");
+
+    pfn_tbs_info fn_info = (pfn_tbs_info)trt_resolve_module(nullptr, "tbs.dll", "Tbsi_GetDeviceInfo", 0);
+    CHECK(fn_info != nullptr, "tbs.dll!Tbsi_GetDeviceInfo resolves BUILTIN");
+    uint8_t info_buf[32];
+    memset(info_buf, 0xEE, sizeof(info_buf));
+    uint32_t ret_info = fn_info((uint32_t)sizeof(info_buf), info_buf);
+    bool all_zero = true;
+    for (size_t b = 0; b < sizeof(info_buf); ++b) if (info_buf[b] != 0) all_zero = false;
+    CHECK(ret_info == 0x80284001u && all_zero,
+          "Tbsi_GetDeviceInfo zeroes out-parameter buffer and returns TBS_E_TPM_NOT_FOUND");
+
+    pfn_tbs_log fn_log = (pfn_tbs_log)trt_resolve_module(nullptr, "tbs.dll", "Tbsi_Get_TCG_Log", 0);
+    CHECK(fn_log != nullptr, "tbs.dll!Tbsi_Get_TCG_Log resolves BUILTIN");
+    uint32_t log_len = 500;
+    uint32_t ret_log = fn_log(nullptr, nullptr, &log_len);
+    CHECK(ret_log == 0x80284001u && log_len == 0,
+          "Tbsi_Get_TCG_Log zeroes out-parameter length and returns TBS_E_TPM_NOT_FOUND");
+
+    pfn_tbs_close fn_close = (pfn_tbs_close)trt_resolve_module(nullptr, "tbs.dll", "Tbsip_Context_Close", 0);
+    CHECK(fn_close != nullptr, "tbs.dll!Tbsip_Context_Close resolves BUILTIN");
+    CHECK(fn_close(nullptr) == 0x80284001u, "Tbsip_Context_Close returns TBS_E_TPM_NOT_FOUND");
+
+    // C. Half-Life (AppID 70, GoldSrc, PE32)
+    const std::string hl_root = "tests/out/fixture_hl";
+    std::filesystem::remove_all(hl_root);
+    std::filesystem::create_directories(hl_root);
+    make_pe_with_imports(hl_root + "/hl.exe", 0x10b, {"kernel32.dll", "dsound.dll"});
+    make_fake_file(hl_root + "/steam_appid.txt", "70\n");
+    trt_engine_profile prof_hl{};
+    CHECK(trt_synthesize_engine(hl_root.c_str(), nullptr, &prof_hl), "synthesize Half-Life");
+    CHECK(prof_hl.engine_type == TRT_ENGINE_SOURCE, "Half-Life classifies as TRT_ENGINE_SOURCE");
+    CHECK(prof_hl.preferred_gfx == TRT_GFX_D3D9, "Half-Life prefers D3D9");
+    CHECK(prof_hl.default_input_mode == "pad2kbm", "Half-Life defaults input to pad2kbm");
+    auto has_arg = [](const std::vector<std::string>& args, const std::string& want) {
+      return std::find(args.begin(), args.end(), want) != args.end();
+    };
+    CHECK(has_arg(prof_hl.cmdline_args, "-game") && has_arg(prof_hl.cmdline_args, "valve") &&
+          has_arg(prof_hl.cmdline_args, "-soft") && has_arg(prof_hl.cmdline_args, "-condebug") &&
+          has_arg(prof_hl.cmdline_args, "-novid"),
+          "Half-Life receives -game valve -soft -condebug -novid");
+
+    // D. Half-Life 2 (AppID 220, Source, PE32)
+    const std::string hl2_root = "tests/out/fixture_hl2";
+    std::filesystem::remove_all(hl2_root);
+    std::filesystem::create_directories(hl2_root + "/hl2");
+    make_pe_with_imports(hl2_root + "/hl2.exe", 0x10b, {"tier0.dll", "vstdlib.dll", "d3d9.dll"});
+    make_fake_file(hl2_root + "/steam_appid.txt", "220\n");
+    trt_engine_profile prof_hl2{};
+    CHECK(trt_synthesize_engine(hl2_root.c_str(), nullptr, &prof_hl2), "synthesize Half-Life 2");
+    CHECK(prof_hl2.engine_type == TRT_ENGINE_SOURCE, "Half-Life 2 classifies as TRT_ENGINE_SOURCE");
+    CHECK(prof_hl2.preferred_gfx == TRT_GFX_D3D9, "Half-Life 2 prefers D3D9");
+    CHECK(prof_hl2.default_input_mode == "pad2kbm", "Half-Life 2 defaults input to pad2kbm");
+    CHECK(has_arg(prof_hl2.cmdline_args, "-game") && has_arg(prof_hl2.cmdline_args, "hl2") &&
+          has_arg(prof_hl2.cmdline_args, "-condebug") && has_arg(prof_hl2.cmdline_args, "-novid"),
+          "Half-Life 2 receives -game hl2 -condebug -novid");
+
+    // E. Portal (AppID 400, Source, PE32)
+    const std::string portal_root = "tests/out/fixture_portal";
+    std::filesystem::remove_all(portal_root);
+    std::filesystem::create_directories(portal_root + "/portal");
+    make_pe_with_imports(portal_root + "/hl2.exe", 0x10b, {"tier0.dll", "vstdlib.dll", "d3d9.dll"});
+    make_fake_file(portal_root + "/steam_appid.txt", "400\n");
+    trt_engine_profile prof_portal{};
+    CHECK(trt_synthesize_engine(portal_root.c_str(), nullptr, &prof_portal), "synthesize Portal");
+    CHECK(prof_portal.engine_type == TRT_ENGINE_SOURCE, "Portal classifies as TRT_ENGINE_SOURCE");
+    CHECK(has_arg(prof_portal.cmdline_args, "-game") && has_arg(prof_portal.cmdline_args, "portal"),
+          "Portal receives -game portal");
+
+    // F. Garry's Mod (AppID 4000, Source, bin/win64/gmod.exe)
+    const std::string gmod_root = "tests/out/fixture_gmod";
+    std::filesystem::remove_all(gmod_root);
+    std::filesystem::create_directories(gmod_root + "/bin/win64");
+    make_pe_with_imports(gmod_root + "/gmod.exe", 0x10b, {"tier0.dll"});
+    make_pe_with_imports(gmod_root + "/bin/win64/gmod.exe", 0x20b, {"tier0.dll", "d3d9.dll"});
+    make_fake_file(gmod_root + "/steam_appid.txt", "4000\n");
+    trt_engine_profile prof_gmod{};
+    CHECK(trt_synthesize_engine(gmod_root.c_str(), nullptr, &prof_gmod), "synthesize Garry's Mod");
+    CHECK(prof_gmod.engine_type == TRT_ENGINE_SOURCE, "Garry's Mod classifies as TRT_ENGINE_SOURCE");
+    CHECK(has_arg(prof_gmod.cmdline_args, "-condebug") &&
+          has_arg(prof_gmod.cmdline_args, "--single-process") &&
+          has_arg(prof_gmod.cmdline_args, "--no-sandbox"),
+          "Garry's Mod receives -condebug --single-process --no-sandbox");
+
+    // G. Super Fancy Pants Adventure (AppID 668210, Adobe AIR / Flash)
+    const std::string sfpa_root = "tests/out/fixture_sfpa";
+    std::filesystem::remove_all(sfpa_root);
+    std::filesystem::create_directories(sfpa_root + "/Adobe AIR/Versions/1.0");
+    make_pe_with_imports(sfpa_root + "/SFPA.exe", 0x10b, {"kernel32.dll", "dsound.dll"});
+    make_fake_file(sfpa_root + "/Adobe AIR/Versions/1.0/Adobe AIR.dll", "fake air dll");
+    make_fake_file(sfpa_root + "/steam_appid.txt", "668210\n");
+    trt_engine_profile prof_sfpa{};
+    CHECK(trt_synthesize_engine(sfpa_root.c_str(), nullptr, &prof_sfpa), "synthesize SFPA");
+    CHECK(prof_sfpa.engine_type == TRT_ENGINE_ADOBE_AIR, "SFPA classifies as TRT_ENGINE_ADOBE_AIR");
+    CHECK(prof_sfpa.default_input_mode == "controller", "SFPA defaults input to controller");
+    auto has_shim = [](const std::vector<std::string>& shims, const std::string& want) {
+      return std::find(shims.begin(), shims.end(), want) != shims.end();
+    };
+    CHECK(has_shim(prof_sfpa.synthetic_shims, "dsound.dll:bridge_dsound") &&
+          has_shim(prof_sfpa.synthetic_shims, "winmm.dll:bridge_winmm"),
+          "SFPA receives dsound and winmm shims");
+
+    // H. 20XX (AppID 322110, Adobe AIR / Flash wrapper)
+    const std::string xx_root = "tests/out/fixture_20xx";
+    std::filesystem::remove_all(xx_root);
+    std::filesystem::create_directories(xx_root);
+    make_pe_with_imports(xx_root + "/20XX.exe", 0x10b, {"kernel32.dll", "dsound.dll", "flash.ocx"});
+    make_fake_file(xx_root + "/steam_appid.txt", "322110\n");
+    trt_engine_profile prof_xx{};
+    CHECK(trt_synthesize_engine(xx_root.c_str(), nullptr, &prof_xx), "synthesize 20XX");
+    CHECK(prof_xx.engine_type == TRT_ENGINE_ADOBE_AIR, "20XX classifies as TRT_ENGINE_ADOBE_AIR");
+    CHECK(prof_xx.default_input_mode == "controller", "20XX defaults input to controller");
+
+    // I. Ghost of Tsushima (AppID 2215430, Decima, D3D12, tbs.dll)
+    const std::string tsushima_root = "tests/out/fixture_tsushima";
+    std::filesystem::remove_all(tsushima_root);
+    std::filesystem::create_directories(tsushima_root);
+    make_pe_with_imports(tsushima_root + "/GhostOfTsushima.exe", 0x20b, {"kernel32.dll", "d3d12.dll"});
+    make_fake_file(tsushima_root + "/steam_appid.txt", "2215430\n");
+    trt_engine_profile prof_tsushima{};
+    CHECK(trt_synthesize_engine(tsushima_root.c_str(), nullptr, &prof_tsushima), "synthesize Ghost of Tsushima");
+    CHECK(prof_tsushima.preferred_gfx == TRT_GFX_D3D12, "Ghost of Tsushima prefers D3D12");
+    CHECK(has_arg(prof_tsushima.cmdline_args, "-nolauncher"), "Ghost of Tsushima receives -nolauncher");
+    CHECK(has_shim(prof_tsushima.synthetic_shims, "tbs.dll:bridge_sys_extras"),
+          "Ghost of Tsushima provisions tbs.dll:bridge_sys_extras shim");
+
+    // J. Marvel's Spider-Man Remastered (AppID 1817070, D3D12, -nolauncher)
+    const std::string spiderman_root = "tests/out/fixture_spiderman";
+    std::filesystem::remove_all(spiderman_root);
+    std::filesystem::create_directories(spiderman_root);
+    make_pe_with_imports(spiderman_root + "/Spider-Man.exe", 0x20b, {"kernel32.dll", "d3d12.dll"});
+    make_fake_file(spiderman_root + "/steam_appid.txt", "1817070\n");
+    trt_engine_profile prof_spiderman{};
+    CHECK(trt_synthesize_engine(spiderman_root.c_str(), nullptr, &prof_spiderman), "synthesize Spider-Man");
+    CHECK(prof_spiderman.preferred_gfx == TRT_GFX_D3D12, "Spider-Man prefers D3D12");
+    CHECK(has_arg(prof_spiderman.cmdline_args, "-nolauncher"), "Spider-Man receives -nolauncher");
+    CHECK(has_shim(prof_spiderman.synthetic_shims, "tbs.dll:bridge_sys_extras"),
+          "Spider-Man provisions tbs.dll:bridge_sys_extras shim");
+
+    // K. Fears to Fathom - Scratch Creek (AppID 4121170, Unity D3D12)
+    const std::string sc_root = "tests/out/fixture_scratchcreek";
+    std::filesystem::remove_all(sc_root);
+    std::filesystem::create_directories(sc_root + "/Fears to Fathom - Scratch Creek_Data/Managed");
+    make_pe_with_imports(sc_root + "/Fears to Fathom - Scratch Creek.exe", 0x20b, {"UnityPlayer.dll", "d3d12.dll"});
+    make_fake_file(sc_root + "/steam_appid.txt", "4121170\n");
+    trt_engine_profile prof_sc{};
+    CHECK(trt_synthesize_engine(sc_root.c_str(), nullptr, &prof_sc), "synthesize Scratch Creek");
+    CHECK(prof_sc.preferred_gfx == TRT_GFX_D3D12, "Scratch Creek prefers D3D12");
+    CHECK(has_arg(prof_sc.cmdline_args, "-force-d3d12"), "Scratch Creek receives -force-d3d12");
+
+    // L. RV There Yet? (AppID 3949040, Unreal Engine)
+    const std::string rv_root = "tests/out/fixture_rvthereyet";
+    std::filesystem::remove_all(rv_root);
+    std::filesystem::create_directories(rv_root + "/Content/Paks");
+    make_pe_with_imports(rv_root + "/RVThereYet-Win64-Shipping.exe", 0x20b, {"kernel32.dll", "d3d11.dll"});
+    make_fake_file(rv_root + "/steam_appid.txt", "3949040\n");
+    make_fake_file(rv_root + "/Content/Paks/RVThereYet.pak", "fake pak");
+    trt_engine_profile prof_rv{};
+    CHECK(trt_synthesize_engine(rv_root.c_str(), nullptr, &prof_rv), "synthesize RV There Yet?");
+    CHECK(prof_rv.engine_type == TRT_ENGINE_UNREAL, "RV There Yet? classifies as TRT_ENGINE_UNREAL");
+    CHECK(has_arg(prof_rv.cmdline_args, "-windowed") && has_arg(prof_rv.cmdline_args, "-NoVerifyGC") &&
+          has_arg(prof_rv.cmdline_args, "-dx11"),
+          "RV There Yet? receives Unreal arguments");
   }
 
   printf("ALL ENGINE SYNTHESIZER CHECKS PASSED CLEANLY.\n");
