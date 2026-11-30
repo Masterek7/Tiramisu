@@ -2154,6 +2154,7 @@ static void* TRT_GUEST_ABI steam_input_obj_ptr(void) {
 static void* TRT_GUEST_ABI steam_client_obj_ptr(void) {
   return &g_steam_client_obj;
 }
+static void* g_pSteamClientGameServer = &g_steam_client_obj;
 
 static int TRT_GUEST_ABI steam_internal_init(const char* /*ver*/, char* pOutErrMsg) {
   if (pOutErrMsg) pOutErrMsg[0] = '\0';
@@ -2223,6 +2224,9 @@ static const trt_named_fn k_steam_extra_fns[] = {
     {"SteamInternal_SteamAPI_Init", (void*)steam_internal_init},
     {"SteamAPI_ReleaseCurrentThreadMemory", (void*)steam_release_current_thread_memory},
     {"SteamClient", (void*)steam_client_obj_ptr},
+    {"SteamGameServerClient", (void*)steam_client_obj_ptr},
+    {"g_pSteamClientGameServer", (void*)&g_pSteamClientGameServer},
+    {"_g_pSteamClientGameServer", (void*)&g_pSteamClientGameServer},
     {"SteamUser", (void*)steam_user_obj_ptr},
     {"SteamFriends", (void*)steam_friends_obj_ptr},
     {"SteamUtils", (void*)steam_utils_obj_ptr},
@@ -3191,6 +3195,7 @@ int trt_bridge_register_steam(void) {
       {"SteamAPI_SetBreakpadAppID", (void*)&trt_steam_set_appid},
       {"SteamAPI_SetMiniDumpComment", (void*)&steam_noop_zero},
       {"SteamAPI_WriteMiniDump", (void*)&steam_noop_zero},
+      {"SteamGameServer_Init", (void*)&trt_SteamAPI_InitSafe},
       {"SteamGameServer_InitSafe", (void*)&trt_SteamAPI_InitSafe},
       {"SteamGameServer_GetHSteamPipe", (void*)&trt_SteamAPI_GetHSteamPipe},
       {"SteamGameServer_GetHSteamUser", (void*)&trt_SteamAPI_GetHSteamUser},

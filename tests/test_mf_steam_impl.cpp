@@ -235,6 +235,31 @@ void test_mfplat() {
           "IMFSample::Release drops the last reference");
   }
   if (buf) slot<release_fn>(buf, k_release)(buf);
+
+  // ---- IMFSourceResolver & IMFByteStream ----------------------------------
+  using create_resolver_fn = int(TRT_GUEST_ABI*)(void**);
+  using create_file_fn = int(TRT_GUEST_ABI*)(u32, u32, u32, const u16*, void**);
+  auto p_res = (create_resolver_fn)resolve("mfplat.dll", "MFCreateSourceResolver");
+  auto p_file = (create_file_fn)resolve("mfplat.dll", "MFCreateFile");
+  CHECK(p_res && p_file, "mfplat resolves MFCreateSourceResolver and MFCreateFile");
+  if (p_res) {
+    void* sr = nullptr;
+    CHECK(p_res(&sr) == 0 && sr != nullptr, "MFCreateSourceResolver -> object");
+    if (sr) {
+      using create_obj_fn = int(TRT_GUEST_ABI*)(void*, const u16*, u32, void*, u32*, void**);
+      void* obj = nullptr;
+      u32 obj_type = 0;
+      CHECK(slot<create_obj_fn>(sr, 3)(sr, nullptr, 1, nullptr, &obj_type, &obj) == 0 &&
+            obj != nullptr && obj_type == 1, "IMFSourceResolver::CreateObjectFromURL -> media source");
+      if (obj) slot<release_fn>(obj, k_release)(obj);
+      CHECK(slot<release_fn>(sr, k_release)(sr) == 0, "IMFSourceResolver::Release");
+    }
+  }
+  if (p_file) {
+    void* bs = nullptr;
+    CHECK(p_file(0, 0, 0, nullptr, &bs) == 0 && bs != nullptr, "MFCreateFile -> byte stream");
+    if (bs) slot<release_fn>(bs, k_release)(bs);
+  }
 }
 
 // --------------------------------------------------------------------------
@@ -363,6 +388,12 @@ void test_steam() {
   auto p_client_v020 = (iface_fn)resolve("steam_api64.dll", "SteamAPI_SteamClient_v020");
   CHECK(client != nullptr && p_client_v020 && p_client_v020() == client,
         "SteamClient() is the same object the v020 accessor returns");
+  auto p_gs_client = (void**)resolve("steam_api64.dll", "g_pSteamClientGameServer");
+  CHECK(p_gs_client != nullptr && *p_gs_client == client,
+        "g_pSteamClientGameServer points to the SteamClient interface object");
+  auto p_gs_client_fn = (iface_fn)resolve("steam_api64.dll", "SteamGameServerClient");
+  CHECK(p_gs_client_fn != nullptr && p_gs_client_fn() == client,
+        "SteamGameServerClient() returns the SteamClient interface object");
 
   if (p_shutdown) p_shutdown();
   CHECK(p_init && p_init() == 1, "SteamAPI_Init after Shutdown -> 1 (re-init works)");

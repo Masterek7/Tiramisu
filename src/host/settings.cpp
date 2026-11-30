@@ -587,6 +587,63 @@ bool settings_write_user_profile(const std::string& dir, const std::string& text
   return write_ini_atomic(profile_path(dir), text);
 }
 
+std::string settings_read_user_json_profile(const std::string& dir) {
+  if (dir.empty()) return {};
+  const std::string candidates[] = {
+      dir + k_sep + "title.json",
+      dir + k_sep + "tiramisu.title.json"
+  };
+  std::string content;
+  for (const auto& path : candidates) {
+    FILE* file = fopen(path.c_str(), "rb");
+    if (!file) continue;
+    char block[1024];
+    size_t count;
+    while ((count = fread(block, 1, sizeof(block), file)) > 0) {
+      if (content.size() + count > 64 * 1024) { content.clear(); break; }
+      content.append(block, count);
+    }
+    if (ferror(file) || content.size() > 64 * 1024) content.clear();
+    fclose(file);
+    if (!content.empty()) break;
+  }
+  if (content.empty()) return {};
+
+  std::string_view input(content);
+  if (!take_json(input, '{')) return {};
+  std::string ini;
+  if (!take_json(input, '}')) {
+    do {
+      std::string key;
+      if (!read_json_string(input, key) || !take_json(input, ':')) return {};
+      skip_json_space(input);
+      if (input.empty()) return {};
+      if (key == "args") key = "launch_args";
+      else if (key == "input") key = "default_input";
+      if (input.front() == '"') {
+        std::string text;
+        if (!read_json_string(input, text)) return {};
+        if (valid_ini_text(text)) {
+          ini += key + "=" + text + "\n";
+        }
+      } else {
+        const auto token = input.substr(0, input.find_first_of(" \t\r\n,}"));
+        if (token == "true" || token == "false") {
+          ini += key + "=" + (token == "true" ? "1" : "0") + "\n";
+        } else if (token != "null") {
+          int number;
+          bool integer;
+          if (read_dashboard_number(token, number, integer) && integer) {
+            ini += key + "=" + std::to_string(number) + "\n";
+          }
+        }
+        input.remove_prefix(token.size());
+      }
+    } while (take_json(input, ','));
+  }
+  return ini;
+}
+
 std::string settings_title_preset_ini(uint32_t app_id, const std::string& title_name) {
   std::string lower;
   lower.reserve(title_name.size());
@@ -784,10 +841,20 @@ int settings_load_profile(const std::string& game_dir, const std::string& user_p
     profile += game_prof;
     if (profile.back() != '\n') profile += '\n';
   }
+  const auto game_json = settings_read_user_json_profile(game_dir);
+  if (!game_json.empty()) {
+    profile += game_json;
+    if (profile.back() != '\n') profile += '\n';
+  }
   if (!user_profile_dir.empty() && user_profile_dir != game_dir) {
     const auto user_prof = settings_read_user_profile(user_profile_dir);
     if (!user_prof.empty()) {
       profile += user_prof;
+      if (profile.back() != '\n') profile += '\n';
+    }
+    const auto user_json = settings_read_user_json_profile(user_profile_dir);
+    if (!user_json.empty()) {
+      profile += user_json;
       if (profile.back() != '\n') profile += '\n';
     }
   }

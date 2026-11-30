@@ -248,6 +248,43 @@ int TRT_GUEST_ABI miles_AIL_sample_status(void* sam) {
   return SMP_DONE;
 }
 
+int TRT_GUEST_ABI miles_AIL_digital_latency(void* dig) { (void)dig; return 20; }
+int TRT_GUEST_ABI miles_AIL_init_sample(void* sam, int format) { (void)sam; (void)format; return MILES_SUCCESS; }
+int TRT_GUEST_ABI miles_AIL_resume_sample(void* sam) {
+  std::lock_guard<std::mutex> lk(g_miles_mu);
+  if (auto* h = find_handle_locked(sam)) h->status = SMP_PLAYING;
+  return MILES_SUCCESS;
+}
+int TRT_GUEST_ABI miles_AIL_register_EOB_callback(void* sam, void* cb) { (void)sam; (void)cb; return MILES_SUCCESS; }
+int TRT_GUEST_ABI miles_AIL_sample_buffer_available(void* sam) { (void)sam; return 1; }
+int TRT_GUEST_ABI miles_AIL_sample_buffer_info(void* sam, void* p1, void* p2, void* p3, void* p4, void* p5) {
+  (void)sam; (void)p1; (void)p2; (void)p3; (void)p4; (void)p5;
+  return MILES_SUCCESS;
+}
+u32 TRT_GUEST_ABI miles_AIL_sample_user_data(void* sam, int idx) { (void)sam; (void)idx; return 0; }
+int TRT_GUEST_ABI miles_AIL_set_sample_user_data(void* sam, int idx, u32 val) { (void)sam; (void)idx; (void)val; return MILES_SUCCESS; }
+int TRT_GUEST_ABI miles_AIL_set_sample_buffer_count(void* sam, int count) { (void)sam; (void)count; return MILES_SUCCESS; }
+int TRT_GUEST_ABI miles_AIL_set_sample_channel_levels(void* sam, float l1, float l2, float l3, float l4) {
+  (void)sam; (void)l1; (void)l2; (void)l3; (void)l4;
+  return MILES_SUCCESS;
+}
+int TRT_GUEST_ABI miles_AIL_set_sample_playback_rate(void* sam, int rate) {
+  std::lock_guard<std::mutex> lk(g_miles_mu);
+  if (auto* h = find_handle_locked(sam)) h->rate = rate ? (u32)rate : 44100u;
+  return MILES_SUCCESS;
+}
+int TRT_GUEST_ABI miles_AIL_minimum_sample_buffer_size(void* dig, int rate, int format) {
+  (void)dig; (void)rate; (void)format;
+  return 4096;
+}
+void* TRT_GUEST_ABI miles_AIL_mem_alloc_lock_info(int bytes, void* p1, void* p2) {
+  (void)p1; (void)p2;
+  return calloc(1, bytes ? bytes : 64);
+}
+void TRT_GUEST_ABI miles_AIL_mem_free_lock(void* ptr) {
+  free(ptr);
+}
+
 int TRT_GUEST_ABI miles_AIL_service(void) { return MILES_SUCCESS; }
 
 void* TRT_GUEST_ABI miles_AIL_3D_provider_open(void* dig, const char* name) {
@@ -340,6 +377,40 @@ extern "C" int trt_bridge_register_miles(void) {
       {"AIL_set_stream_volume_pan", (void*)&miles_AIL_set_stream_volume_pan},
       {"AIL_set_stream_loop_count", (void*)&miles_AIL_set_stream_loop_count},
       {"AIL_stream_status", (void*)&miles_AIL_stream_status},
+      {"AIL_digital_latency", (void*)&miles_AIL_digital_latency},
+      {"AIL_init_sample", (void*)&miles_AIL_init_sample},
+      {"AIL_resume_sample", (void*)&miles_AIL_resume_sample},
+      {"AIL_register_EOB_callback", (void*)&miles_AIL_register_EOB_callback},
+      {"AIL_sample_buffer_available", (void*)&miles_AIL_sample_buffer_available},
+      {"AIL_sample_buffer_info", (void*)&miles_AIL_sample_buffer_info},
+      {"AIL_sample_user_data", (void*)&miles_AIL_sample_user_data},
+      {"AIL_set_sample_user_data", (void*)&miles_AIL_set_sample_user_data},
+      {"AIL_set_sample_buffer_count", (void*)&miles_AIL_set_sample_buffer_count},
+      {"AIL_set_sample_channel_levels", (void*)&miles_AIL_set_sample_channel_levels},
+      {"AIL_set_sample_playback_rate", (void*)&miles_AIL_set_sample_playback_rate},
+      {"AIL_minimum_sample_buffer_size", (void*)&miles_AIL_minimum_sample_buffer_size},
+      {"AIL_mem_alloc_lock_info", (void*)&miles_AIL_mem_alloc_lock_info},
+      {"AIL_mem_free_lock", (void*)&miles_AIL_mem_free_lock},
+      // stdcall @n names for 32-bit imports
+      {"_AIL_allocate_sample_handle@4", (void*)&miles_AIL_allocate_sample_handle},
+      {"_AIL_release_sample_handle@4", (void*)&miles_AIL_free_sample_handle},
+      {"_AIL_digital_latency@4", (void*)&miles_AIL_digital_latency},
+      {"_AIL_init_sample@8", (void*)&miles_AIL_init_sample},
+      {"_AIL_load_sample_buffer@16", (void*)&miles_AIL_load_sample_buffer},
+      {"_AIL_mem_alloc_lock_info@12", (void*)&miles_AIL_mem_alloc_lock_info},
+      {"_AIL_mem_free_lock@4", (void*)&miles_AIL_mem_free_lock},
+      {"_AIL_minimum_sample_buffer_size@12", (void*)&miles_AIL_minimum_sample_buffer_size},
+      {"_AIL_register_EOB_callback@8", (void*)&miles_AIL_register_EOB_callback},
+      {"_AIL_resume_sample@4", (void*)&miles_AIL_resume_sample},
+      {"_AIL_sample_buffer_available@4", (void*)&miles_AIL_sample_buffer_available},
+      {"_AIL_sample_buffer_info@24", (void*)&miles_AIL_sample_buffer_info},
+      {"_AIL_sample_user_data@8", (void*)&miles_AIL_sample_user_data},
+      {"_AIL_set_sample_buffer_count@8", (void*)&miles_AIL_set_sample_buffer_count},
+      {"_AIL_set_sample_channel_levels@20", (void*)&miles_AIL_set_sample_channel_levels},
+      {"_AIL_set_sample_playback_rate@8", (void*)&miles_AIL_set_sample_playback_rate},
+      {"_AIL_set_sample_user_data@12", (void*)&miles_AIL_set_sample_user_data},
+      {"_AIL_set_sample_volume_pan@12", (void*)&miles_AIL_set_sample_volume_pan},
+      {"_AIL_stop_sample@4", (void*)&miles_AIL_stop_sample},
   };
   trt_module_register("mss32.dll", TRT_ROUTE_BUILTIN, k_fns,
                       (int)(sizeof(k_fns) / sizeof(k_fns[0])));

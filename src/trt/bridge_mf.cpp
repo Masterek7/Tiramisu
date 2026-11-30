@@ -1059,15 +1059,285 @@ i32 TRT_GUEST_ABI mf_MFGetStrideForBitmapInfoHeader(u32 fmt, u32 w, i32* stride)
 i32 TRT_GUEST_ABI mf_DXVA2CreateDirect3DDeviceManager9(u32* reset_tok, void** out) {
   return mf_MFCreateDXGIDeviceManager(reset_tok, out);
 }
+// ============================================================================
+// IMFByteStream
+// ============================================================================
+struct mf_bytestream_obj {
+  const void** vtbl = nullptr;
+  std::atomic<u32> ref{1};
+  u64 pos = 0;
+  u64 length = 0;
+};
+
+i32 TRT_GUEST_ABI mfbs_QI(void* s, const u8*, void** out) {
+  if (!out) return E_POINTER_;
+  *out = s;
+  ((mf_bytestream_obj*)s)->ref.fetch_add(1, std::memory_order_relaxed);
+  return S_OK_;
+}
+u32 TRT_GUEST_ABI mfbs_AddRef(void* s) {
+  return ((mf_bytestream_obj*)s)->ref.fetch_add(1, std::memory_order_relaxed) + 1u;
+}
+u32 TRT_GUEST_ABI mfbs_Release(void* s) {
+  auto* b = (mf_bytestream_obj*)s;
+  const u32 c = b->ref.fetch_sub(1, std::memory_order_acq_rel) - 1u;
+  if (c == 0) delete b;
+  return c;
+}
+i32 TRT_GUEST_ABI mfbs_GetCapabilities(void*, u32* caps) {
+  if (caps) *caps = 0x00000001u /*MFBYTESTREAM_IS_READABLE*/ | 0x00000004u /*MFBYTESTREAM_IS_SEEKABLE*/;
+  return S_OK_;
+}
+i32 TRT_GUEST_ABI mfbs_GetLength(void* s, u64* len) {
+  if (!len) return E_POINTER_;
+  *len = ((mf_bytestream_obj*)s)->length;
+  return S_OK_;
+}
+i32 TRT_GUEST_ABI mfbs_SetLength(void*, u64) { return S_OK_; }
+i32 TRT_GUEST_ABI mfbs_GetCurrentPosition(void* s, u64* pos) {
+  if (!pos) return E_POINTER_;
+  *pos = ((mf_bytestream_obj*)s)->pos;
+  return S_OK_;
+}
+i32 TRT_GUEST_ABI mfbs_SetCurrentPosition(void* s, u64 pos) {
+  ((mf_bytestream_obj*)s)->pos = pos;
+  return S_OK_;
+}
+i32 TRT_GUEST_ABI mfbs_IsEndOfStream(void* s, int* eos) {
+  if (!eos) return E_POINTER_;
+  auto* b = (mf_bytestream_obj*)s;
+  *eos = (b->pos >= b->length) ? 1 : 0;
+  return S_OK_;
+}
+i32 TRT_GUEST_ABI mfbs_Read(void*, u8*, u32, u32* read) {
+  if (read) *read = 0;
+  return S_OK_;
+}
+i32 TRT_GUEST_ABI mfbs_BeginRead(void*, u8*, u32, void* cb, void* state) {
+  if (cb) {
+    void* res = nullptr;
+    mf_MFCreateAsyncResult(nullptr, cb, state, &res);
+    const void** vt = *(const void***)cb;
+    if (vt && vt[4]) trt_call_guest((void*)vt[4], (u64)(uintptr_t)cb, (u64)(uintptr_t)res, 0, 0);
+    if (res) mfar_Release(res);
+  }
+  return S_OK_;
+}
+i32 TRT_GUEST_ABI mfbs_EndRead(void*, void*, u32* read) {
+  if (read) *read = 0;
+  return S_OK_;
+}
+i32 TRT_GUEST_ABI mfbs_Write(void*, const u8*, u32 cb, u32* written) {
+  if (written) *written = cb;
+  return S_OK_;
+}
+i32 TRT_GUEST_ABI mfbs_BeginWrite(void*, const u8*, u32, void* cb, void* state) {
+  if (cb) {
+    void* res = nullptr;
+    mf_MFCreateAsyncResult(nullptr, cb, state, &res);
+    const void** vt = *(const void***)cb;
+    if (vt && vt[4]) trt_call_guest((void*)vt[4], (u64)(uintptr_t)cb, (u64)(uintptr_t)res, 0, 0);
+    if (res) mfar_Release(res);
+  }
+  return S_OK_;
+}
+i32 TRT_GUEST_ABI mfbs_EndWrite(void*, void*, u32* written) {
+  if (written) *written = 0;
+  return S_OK_;
+}
+i32 TRT_GUEST_ABI mfbs_Seek(void* s, u32 origin, i64 off, u32, u64* cur_pos) {
+  auto* b = (mf_bytestream_obj*)s;
+  if (origin == 0) b->pos = (off > 0) ? (u64)off : 0;
+  else if (origin == 1) b->pos = (i64)b->pos + off > 0 ? (u64)((i64)b->pos + off) : 0;
+  else if (origin == 2) b->pos = (i64)b->length + off > 0 ? (u64)((i64)b->length + off) : 0;
+  if (cur_pos) *cur_pos = b->pos;
+  return S_OK_;
+}
+i32 TRT_GUEST_ABI mfbs_Flush(void*) { return S_OK_; }
+i32 TRT_GUEST_ABI mfbs_Close(void*) { return S_OK_; }
+
+const void* g_mfbytestream_vtbl[18] = {
+    (const void*)&mfbs_QI, (const void*)&mfbs_AddRef, (const void*)&mfbs_Release,
+    (const void*)&mfbs_GetCapabilities, (const void*)&mfbs_GetLength,
+    (const void*)&mfbs_SetLength, (const void*)&mfbs_GetCurrentPosition,
+    (const void*)&mfbs_SetCurrentPosition, (const void*)&mfbs_IsEndOfStream,
+    (const void*)&mfbs_Read, (const void*)&mfbs_BeginRead, (const void*)&mfbs_EndRead,
+    (const void*)&mfbs_Write, (const void*)&mfbs_BeginWrite, (const void*)&mfbs_EndWrite,
+    (const void*)&mfbs_Seek, (const void*)&mfbs_Flush, (const void*)&mfbs_Close,
+};
+
+// ============================================================================
+// IMFMediaSource
+// ============================================================================
+struct mf_mediasource_obj {
+  const void** vtbl = nullptr;
+  std::atomic<u32> ref{1};
+};
+i32 TRT_GUEST_ABI mfms_QI(void* s, const u8*, void** out) {
+  if (!out) return E_POINTER_;
+  *out = s;
+  ((mf_mediasource_obj*)s)->ref.fetch_add(1, std::memory_order_relaxed);
+  return S_OK_;
+}
+u32 TRT_GUEST_ABI mfms_AddRef(void* s) {
+  return ((mf_mediasource_obj*)s)->ref.fetch_add(1, std::memory_order_relaxed) + 1u;
+}
+u32 TRT_GUEST_ABI mfms_Release(void* s) {
+  auto* m = (mf_mediasource_obj*)s;
+  const u32 c = m->ref.fetch_sub(1, std::memory_order_acq_rel) - 1u;
+  if (c == 0) delete m;
+  return c;
+}
+i32 TRT_GUEST_ABI mfms_GetEvent(void*, u32, void** out) { if (out) *out = nullptr; return (i32)0xC00D3E80u /*MF_E_NO_EVENTS_AVAILABLE*/; }
+i32 TRT_GUEST_ABI mfms_BeginGetEvent(void*, void*, void*) { return S_OK_; }
+i32 TRT_GUEST_ABI mfms_EndGetEvent(void*, void*, void** out) { if (out) *out = nullptr; return S_OK_; }
+i32 TRT_GUEST_ABI mfms_QueueEvent(void*, u32, const u8*, i32, const void*) { return S_OK_; }
+i32 TRT_GUEST_ABI mfms_GetCharacteristics(void*, u32* chars) {
+  if (chars) *chars = 0x00000001u /*MFMEDIASOURCE_IS_LIVE*/;
+  return S_OK_;
+}
+i32 TRT_GUEST_ABI mfms_CreatePresentationDescriptor(void*, void** out_pd) {
+  if (!out_pd) return E_POINTER_;
+  auto* pd = new mf_attr_obj();
+  pd->vtbl = g_mfattrs_vtbl;
+  *out_pd = pd;
+  return S_OK_;
+}
+i32 TRT_GUEST_ABI mfms_Start(void*, void*, const u8*, const void*) { return S_OK_; }
+i32 TRT_GUEST_ABI mfms_Stop(void*) { return S_OK_; }
+i32 TRT_GUEST_ABI mfms_Pause(void*) { return S_OK_; }
+i32 TRT_GUEST_ABI mfms_Shutdown(void*) { return S_OK_; }
+
+const void* g_mfmediasource_vtbl[13] = {
+    (const void*)&mfms_QI, (const void*)&mfms_AddRef, (const void*)&mfms_Release,
+    (const void*)&mfms_GetEvent, (const void*)&mfms_BeginGetEvent, (const void*)&mfms_EndGetEvent,
+    (const void*)&mfms_QueueEvent, (const void*)&mfms_GetCharacteristics,
+    (const void*)&mfms_CreatePresentationDescriptor, (const void*)&mfms_Start,
+    (const void*)&mfms_Stop, (const void*)&mfms_Pause, (const void*)&mfms_Shutdown,
+};
+
+// ============================================================================
+// IMFSourceResolver
+// ============================================================================
+struct mf_source_resolver {
+  const void** vtbl = nullptr;
+  std::atomic<u32> ref{1};
+};
+
+i32 TRT_GUEST_ABI mfsres_QI(void* s, const u8*, void** out) {
+  if (!out) return E_POINTER_;
+  *out = s;
+  ((mf_source_resolver*)s)->ref.fetch_add(1, std::memory_order_relaxed);
+  return S_OK_;
+}
+u32 TRT_GUEST_ABI mfsres_AddRef(void* s) {
+  return ((mf_source_resolver*)s)->ref.fetch_add(1, std::memory_order_relaxed) + 1u;
+}
+u32 TRT_GUEST_ABI mfsres_Release(void* s) {
+  auto* r = (mf_source_resolver*)s;
+  const u32 c = r->ref.fetch_sub(1, std::memory_order_acq_rel) - 1u;
+  if (c == 0) delete r;
+  return c;
+}
+
+static void* create_resolved_object(u32 flags, u32* obj_type) {
+  if (flags & 0x02u /*MF_RESOLUTION_BYTESTREAM*/) {
+    if (obj_type) *obj_type = 2u; // MF_OBJECT_BYTESTREAM
+    auto* bs = new mf_bytestream_obj();
+    bs->vtbl = g_mfbytestream_vtbl;
+    return bs;
+  }
+  if (obj_type) *obj_type = 1u; // MF_OBJECT_MEDIASOURCE
+  auto* ms = new mf_mediasource_obj();
+  ms->vtbl = g_mfmediasource_vtbl;
+  return ms;
+}
+
+i32 TRT_GUEST_ABI mfsres_CreateObjectFromURL(void*, const u16* url, u32 flags,
+                                             void* props, u32* obj_type, void** out) {
+  (void)url; (void)props;
+  if (!out) return E_POINTER_;
+  *out = create_resolved_object(flags, obj_type);
+  return S_OK_;
+}
+
+i32 TRT_GUEST_ABI mfsres_CreateObjectFromByteStream(void*, void* stream, const u16* url,
+                                                   u32 flags, void* props, u32* obj_type, void** out) {
+  (void)stream; (void)url; (void)props;
+  if (!out) return E_POINTER_;
+  *out = create_resolved_object(flags, obj_type);
+  return S_OK_;
+}
+
+i32 TRT_GUEST_ABI mfsres_BeginCreateObjectFromURL(void*, const u16* url, u32 flags,
+                                                  void* props, void** cancel_cookie,
+                                                  void* cb, void* state) {
+  (void)url; (void)flags; (void)props;
+  if (cancel_cookie) *cancel_cookie = nullptr;
+  if (cb) {
+    void* res = nullptr;
+    mf_MFCreateAsyncResult(nullptr, cb, state, &res);
+    const void** vt = *(const void***)cb;
+    if (vt && vt[4]) trt_call_guest((void*)vt[4], (u64)(uintptr_t)cb, (u64)(uintptr_t)res, 0, 0);
+    if (res) mfar_Release(res);
+  }
+  return S_OK_;
+}
+
+i32 TRT_GUEST_ABI mfsres_EndCreateObjectFromURL(void*, void* res, u32* obj_type, void** out) {
+  (void)res;
+  if (!out) return E_POINTER_;
+  *out = create_resolved_object(1u, obj_type);
+  return S_OK_;
+}
+
+i32 TRT_GUEST_ABI mfsres_BeginCreateObjectFromByteStream(void*, void* stream, const u16* url,
+                                                         u32 flags, void* props, void** cancel_cookie,
+                                                         void* cb, void* state) {
+  (void)stream; (void)url; (void)flags; (void)props;
+  if (cancel_cookie) *cancel_cookie = nullptr;
+  if (cb) {
+    void* res = nullptr;
+    mf_MFCreateAsyncResult(nullptr, cb, state, &res);
+    const void** vt = *(const void***)cb;
+    if (vt && vt[4]) trt_call_guest((void*)vt[4], (u64)(uintptr_t)cb, (u64)(uintptr_t)res, 0, 0);
+    if (res) mfar_Release(res);
+  }
+  return S_OK_;
+}
+
+i32 TRT_GUEST_ABI mfsres_EndCreateObjectFromByteStream(void*, void* res, u32* obj_type, void** out) {
+  (void)res;
+  if (!out) return E_POINTER_;
+  *out = create_resolved_object(1u, obj_type);
+  return S_OK_;
+}
+
+i32 TRT_GUEST_ABI mfsres_CancelObjectCreation(void*, void*) { return S_OK_; }
+
+const void* g_mfsrcresolver_vtbl[10] = {
+    (const void*)&mfsres_QI, (const void*)&mfsres_AddRef, (const void*)&mfsres_Release,
+    (const void*)&mfsres_CreateObjectFromURL, (const void*)&mfsres_CreateObjectFromByteStream,
+    (const void*)&mfsres_BeginCreateObjectFromURL, (const void*)&mfsres_EndCreateObjectFromURL,
+    (const void*)&mfsres_BeginCreateObjectFromByteStream, (const void*)&mfsres_EndCreateObjectFromByteStream,
+    (const void*)&mfsres_CancelObjectCreation,
+};
+
 i32 TRT_GUEST_ABI mf_MFCreateFile(u32 access_mode, u32 open_mode, u32 flags,
                                   const u16* url, void** out_stream) {
   (void)access_mode; (void)open_mode; (void)flags; (void)url;
-  if (out_stream) *out_stream = nullptr;
-  return E_NOTIMPL_;
+  if (!out_stream) return E_POINTER_;
+  auto* bs = new mf_bytestream_obj();
+  bs->vtbl = g_mfbytestream_vtbl;
+  *out_stream = bs;
+  return S_OK_;
 }
 i32 TRT_GUEST_ABI mf_MFCreateSourceResolver(void** out_resolver) {
-  if (out_resolver) *out_resolver = nullptr;
-  return E_NOTIMPL_;
+  if (!out_resolver) return E_POINTER_;
+  auto* r = new mf_source_resolver();
+  r->vtbl = g_mfsrcresolver_vtbl;
+  *out_resolver = r;
+  return S_OK_;
 }
 
 }  // namespace
@@ -1112,7 +1382,7 @@ extern "C" int trt_bridge_register_mf(void) {
                       (int)(sizeof(k_mfrw) / sizeof(k_mfrw[0])));
 
   static const trt_named_fn k_mf[] = {
-      {"MFCreateSourceResolver", (void*)&mf_MFCreateAttributes},
+      {"MFCreateSourceResolver", (void*)&mf_MFCreateSourceResolver},
   };
   trt_module_register("mf.dll", TRT_ROUTE_BUILTIN, k_mf,
                       (int)(sizeof(k_mf) / sizeof(k_mf[0])));

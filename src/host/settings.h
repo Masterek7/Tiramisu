@@ -86,6 +86,8 @@ std::string settings_title_preset_ini(uint32_t app_id, const std::string& title_
 // number of profile and environment keys applied.
 int settings_load_profile(const std::string& game_dir,
                           const std::string& user_profile_dir = "");
+// Read user JSON profile overrides (title.json or tiramisu.title.json).
+std::string settings_read_user_json_profile(const std::string& dir);
 // Write a commented starter profile to <dir>/tiramisu.profile.ini, creating
 // <dir> if needed. An existing file is never touched. Returns 1 when written,
 // 0 when one was already there, -1 on I/O failure.

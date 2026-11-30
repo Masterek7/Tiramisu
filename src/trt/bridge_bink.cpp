@@ -231,6 +231,42 @@ void* TRT_GUEST_ABI bink_BinkOpenXAudio2(void* param) { (void)param; return null
 int TRT_GUEST_ABI bink_BinkControlBackgroundIO(void* bnk, unsigned control) { (void)bnk; (void)control; return 0; }
 void TRT_GUEST_ABI bink_BinkSetFrameRate(unsigned rate, unsigned div) { (void)rate; (void)div; }
 
+int TRT_GUEST_ABI bink_BinkDoFrameAsyncMulti(void* bnk, unsigned int flags, void* out) {
+  (void)flags; (void)out;
+  return bink_BinkDoFrame(bnk);
+}
+int TRT_GUEST_ABI bink_BinkDoFrameAsyncWait(void* bnk, unsigned int max_wait) {
+  (void)bnk; (void)max_wait;
+  return 0;
+}
+int TRT_GUEST_ABI bink_BinkGetFrameBuffersInfo(void* bnk, void* fb_set) {
+  (void)bnk;
+  if (fb_set) memset(fb_set, 0, 128);
+  return 0;
+}
+int TRT_GUEST_ABI bink_BinkStartAsyncThread(int thread_num, void* param) {
+  (void)thread_num; (void)param;
+  return 1;
+}
+int TRT_GUEST_ABI bink_BinkRequestStopAsyncThread(int thread_num) {
+  (void)thread_num;
+  return 0;
+}
+int TRT_GUEST_ABI bink_BinkWaitStopAsyncThread(int thread_num) {
+  (void)thread_num;
+  return 0;
+}
+unsigned int TRT_GUEST_ABI bink_BinkSetIOSize(unsigned int size) {
+  return size ? size : 64u * 1024u;
+}
+void TRT_GUEST_ABI bink_BinkSetMemory(void* alloc_fn, void* free_fn) {
+  (void)alloc_fn; (void)free_fn;
+}
+int TRT_GUEST_ABI bink_BinkSetSpeakerVolumes(void* bnk, int track, int* vols, int num_vols, unsigned int flags) {
+  (void)bnk; (void)track; (void)vols; (void)num_vols; (void)flags;
+  return 0;
+}
+
 struct BinkBufferInternal {
   unsigned int Width;
   unsigned int Height;
@@ -364,6 +400,15 @@ extern "C" int trt_bridge_register_bink(void) {
       {"BinkOpenXAudio2", (void*)&bink_BinkOpenXAudio2},
       {"BinkControlBackgroundIO", (void*)&bink_BinkControlBackgroundIO},
       {"BinkSetFrameRate", (void*)&bink_BinkSetFrameRate},
+      {"BinkDoFrameAsyncMulti", (void*)&bink_BinkDoFrameAsyncMulti},
+      {"BinkDoFrameAsyncWait", (void*)&bink_BinkDoFrameAsyncWait},
+      {"BinkGetFrameBuffersInfo", (void*)&bink_BinkGetFrameBuffersInfo},
+      {"BinkStartAsyncThread", (void*)&bink_BinkStartAsyncThread},
+      {"BinkRequestStopAsyncThread", (void*)&bink_BinkRequestStopAsyncThread},
+      {"BinkWaitStopAsyncThread", (void*)&bink_BinkWaitStopAsyncThread},
+      {"BinkSetIOSize", (void*)&bink_BinkSetIOSize},
+      {"BinkSetMemory", (void*)&bink_BinkSetMemory},
+      {"BinkSetSpeakerVolumes", (void*)&bink_BinkSetSpeakerVolumes},
       {"BinkBufferOpen", (void*)&bink_BinkBufferOpen},
       {"BinkBufferClose", (void*)&bink_BinkBufferClose},
       {"BinkBufferLock", (void*)&bink_BinkBufferLock},

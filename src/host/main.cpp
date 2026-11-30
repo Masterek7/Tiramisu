@@ -1506,6 +1506,8 @@ guest_run_result run_game(const std::string& name, const std::string& exe,
       longan::log_line("profile: RACCOIN save directory could not be created");
   }
   trt_vfs_mount("c:", drive_c.c_str());
+  static const u16 k_def_hive_path[] = {'c', ':', '\\', 'r', 'e', 'g', 'i', 's', 't', 'r', 'y', '.', 'h', 'i', 'v', 'e', 0};
+  trt_registry_set_hive_path(k_def_hive_path);
   trt_vfs_mount("z:", game_dir.c_str());
   trt_vfs_remote_init(game_dir.c_str());
   // Clear the prior launch's disc before resolving this title's dependencies.

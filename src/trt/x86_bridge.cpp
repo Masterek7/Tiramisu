@@ -143,6 +143,15 @@ uint32_t x86_call_bridge(x86_context* ctx, const char* module, const char* symbo
 // ---- Argument count database for common Windows APIs ----
 // Maps "module!symbol" -> number of arguments (for __stdcall)
 static int lookup_arg_count(const char* module, const char* symbol) {
+    if (symbol) {
+        const char* at = strrchr(symbol, '@');
+        if (at && at > symbol && at[1] >= '0' && at[1] <= '9') {
+            int bytes = atoi(at + 1);
+            if (bytes >= 0 && (bytes % 4) == 0) {
+                return bytes / 4;
+            }
+        }
+    }
     // winmmbase.dll is the api-set that backs winmm. Same functions, same
     // calling conventions, so every arity answer must apply to both names -
     // otherwise a PE32 title importing winmmbase gets the 4-argument guess.
@@ -197,6 +206,13 @@ static int lookup_arg_count(const char* module, const char* symbol) {
     if (module && (strcasecmp(module, "galaxy64") == 0 || strcasecmp(module, "galaxy64.dll") == 0 ||
                    strcasecmp(module, "galaxy") == 0 || strcasecmp(module, "galaxy.dll") == 0))
         module = "galaxy";
+    if (module && (strcasecmp(module, "mss32") == 0 || strcasecmp(module, "mss32.dll") == 0 ||
+                   strcasecmp(module, "miles") == 0 || strcasecmp(module, "miles.dll") == 0))
+        module = "mss32";
+    if (module && (strcasecmp(module, "mfplat") == 0 || strcasecmp(module, "mfplat.dll") == 0 ||
+                   strcasecmp(module, "mf") == 0 || strcasecmp(module, "mf.dll") == 0 ||
+                   strcasecmp(module, "mfreadwrite") == 0 || strcasecmp(module, "mfreadwrite.dll") == 0))
+        module = "mf";
 
     // ---- General table (module, symbol, stdcall arg count) ----
     struct arg_ent { const char* mod; const char* sym; int n; };
@@ -727,6 +743,10 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         {"steam_api","SteamGameServer_GetHSteamUser",0},
         {"steam_api","SteamGameServer_GetSteamID",0},
         {"steam_api","SteamGameServer_InitSafe",0},
+        {"steam_api","SteamGameServer_Init",0},
+        {"steam_api","SteamGameServerClient",0},
+        {"steam_api","g_pSteamClientGameServer",0},
+        {"steam_api","_g_pSteamClientGameServer",0},
         {"steam_api","SteamGameServer_RunCallbacks",0},
         {"steam_api","SteamGameServer_Shutdown",0},
         {"steam_api","Steam_GetHSteamUserCurrent",0},
@@ -747,6 +767,10 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         {"steam_api64","SteamGameServer_GetHSteamUser",0},
         {"steam_api64","SteamGameServer_GetSteamID",0},
         {"steam_api64","SteamGameServer_InitSafe",0},
+        {"steam_api64","SteamGameServer_Init",0},
+        {"steam_api64","SteamGameServerClient",0},
+        {"steam_api64","g_pSteamClientGameServer",0},
+        {"steam_api64","_g_pSteamClientGameServer",0},
         {"steam_api64","SteamGameServer_RunCallbacks",0},
         {"steam_api64","SteamGameServer_Shutdown",0},
         {"steam_api64","Steam_GetHSteamUserCurrent",0},
@@ -1290,7 +1314,18 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         {"bink","BinkSetSoundOnOff",2},{"bink","BinkSetSoundTrack",2},
         {"bink","BinkSetVideoOnOff",2},{"bink","BinkSetVolume",3},
         {"bink","BinkShouldSkip",1},{"bink","BinkWait",1},
+        {"bink","BinkBufferClose",1},{"bink","BinkBufferLock",1},
+        {"bink","BinkBufferOpen",4},{"bink","BinkBufferUnlock",1},
+        {"bink","BinkControlBackgroundIO",2},{"bink","BinkCopyToBufferRect",11},
+        {"bink","BinkDoFrameAsyncMulti",2},{"bink","BinkDoFrameAsyncWait",2},
+        {"bink","BinkGetFrameBuffersInfo",2},{"bink","BinkOpenDirectSound",2},
+        {"bink","BinkOpenWithOptions",3},{"bink","BinkOpenXAudio2",2},
+        {"bink","BinkRequestStopAsyncThread",1},{"bink","BinkSetFrameRate",2},
+        {"bink","BinkSetIOSize",1},{"bink","BinkSetMemory",2},
+        {"bink","BinkSetSoundSystem",2},{"bink","BinkSetSpeakerVolumes",5},
+        {"bink","BinkStartAsyncThread",2},{"bink","BinkWaitStopAsyncThread",1},
         // wwise (AkSoundEngine / AkSoundEngineP / AkMemoryMgr / AkStreamMgr / AkMusicEngine)
+        {"wwise","AK_SoundEngine_SetGameObjectOutputBusVolume",3},
         {"wwise","AK_MemoryMgr_Init",1},{"wwise","AK_MemoryMgr_Term",0},
         {"wwise","AK_MemoryMgr_Malloc",1},{"wwise","AK_MemoryMgr_Free",1},
         {"wwise","AK_StreamMgr_Create",1},{"wwise","AK_StreamMgr_Destroy",0},
@@ -1373,6 +1408,31 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         {"tbs","Tbsip_Context_Close",1},
         {"tbs","Tbsi_GetDeviceInfo",2},
         {"tbs","Tbsi_Get_TCG_Log",3},
+        // mss32 (Miles Sound System)
+        {"mss32","AIL_startup",0},{"mss32","AIL_shutdown",0},
+        {"mss32","AIL_open_digital_driver",4},{"mss32","AIL_close_digital_driver",1},
+        {"mss32","AIL_allocate_sample_handle",1},{"mss32","AIL_free_sample_handle",1},
+        {"mss32","AIL_load_sample_buffer",4},{"mss32","AIL_set_sample_file",3},
+        {"mss32","AIL_set_sample_volume",2},{"mss32","AIL_set_sample_pan",2},
+        {"mss32","AIL_set_sample_volume_pan",3},{"mss32","AIL_set_sample_loop_count",2},
+        {"mss32","AIL_start_sample",1},{"mss32","AIL_stop_sample",1},
+        {"mss32","AIL_end_sample",1},{"mss32","AIL_sample_status",1},
+        {"mss32","AIL_service",0},{"mss32","AIL_open_stream",3},
+        {"mss32","AIL_close_stream",1},{"mss32","AIL_start_stream",1},
+        {"mss32","AIL_pause_stream",2},{"mss32","AIL_stop_stream",1},
+        {"mss32","AIL_set_stream_volume",2},{"mss32","AIL_set_stream_volume_pan",3},
+        {"mss32","AIL_set_stream_loop_count",2},{"mss32","AIL_stream_status",1},
+        {"mss32","AIL_last_error",0},{"mss32","AIL_3D_provider_open",2},
+        {"mss32","AIL_3D_provider_close",1},{"mss32","AIL_digital_latency",1},
+        {"mss32","AIL_init_sample",2},{"mss32","AIL_resume_sample",1},
+        {"mss32","AIL_register_EOB_callback",2},{"mss32","AIL_sample_buffer_available",1},
+        {"mss32","AIL_sample_buffer_info",6},{"mss32","AIL_sample_user_data",2},
+        {"mss32","AIL_set_sample_user_data",3},{"mss32","AIL_set_sample_buffer_count",2},
+        {"mss32","AIL_set_sample_channel_levels",5},{"mss32","AIL_set_sample_playback_rate",2},
+        {"mss32","AIL_minimum_sample_buffer_size",3},{"mss32","AIL_mem_alloc_lock_info",3},
+        {"mss32","AIL_mem_free_lock",1},
+        // mf / mfplat
+        {"mf","MFCreateFile",5},{"mf","MFCreateSourceResolver",1},
     };
     for (size_t i = 0; i < sizeof(k_args) / sizeof(k_args[0]); i++) {
         if (mod_eq(module, k_args[i].mod) && sym_eq(symbol, k_args[i].sym))

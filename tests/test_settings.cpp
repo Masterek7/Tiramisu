@@ -347,6 +347,25 @@ int main() {
     CHECK(starter_text.find("launch_args=\"-game hl2 -condebug -novid\"") != std::string::npos,
           "starter profile includes verified title preset");
 
+    // Test JSON title override (title.json)
+    std::string json_title_dir = root + "/JsonTestGame";
+#ifdef _WIN32
+    CreateDirectoryA(json_title_dir.c_str(), nullptr);
+#else
+    mkdir(json_title_dir.c_str(), 0777);
+#endif
+    {
+      FILE* fj = fopen((json_title_dir + "/title.json").c_str(), "wb");
+      fputs("{\n  \"args\": \"-skipintro -dx11\",\n  \"resolution_scale\": 85,\n  \"vsync\": false\n}\n", fj);
+      fclose(fj);
+    }
+    longan::settings_load_profile(json_title_dir, "");
+    longan::host_settings s_json = longan::settings_get();
+    CHECK(s_json.launch_args == "-skipintro -dx11", "title.json overrides launch_args (via args alias)");
+    CHECK(s_json.resolution_scale == 85, "title.json overrides resolution_scale");
+    CHECK(s_json.vsync == false, "title.json overrides vsync boolean");
+    longan::settings_clear_profile();
+
     // Cleanup title_dir
     longan::settings_clear_profile();
   }
