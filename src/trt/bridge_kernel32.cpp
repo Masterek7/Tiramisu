@@ -3898,10 +3898,14 @@ void fill_startup_info_a(void* si) {
 struct find_ctx {
   void* os_dir;
   void* os_dir2;
+  void* os_dir_mod[16];
   char pattern[260];
   bool have_pattern;
   char host_path[1024];
   char host_path2[1024];
+  char host_path_mod[16][1024];
+  int mod_dir_count;
+  int mod_dir_index;
   char z_rel[512];
   bool is_z;
   bool opaque_ro;
@@ -3955,6 +3959,12 @@ void find_free(int slot) {
     FindClose(g_find_ctx[slot].os_dir2);
     g_find_ctx[slot].os_dir2 = nullptr;
   }
+  for (int i = 0; i < g_find_ctx[slot].mod_dir_count; ++i) {
+    if (g_find_ctx[slot].os_dir_mod[i]) {
+      FindClose(g_find_ctx[slot].os_dir_mod[i]);
+      g_find_ctx[slot].os_dir_mod[i] = nullptr;
+    }
+  }
 #else
   if (g_find_ctx[slot].os_dir) {
     closedir((DIR*)g_find_ctx[slot].os_dir);
@@ -3964,7 +3974,15 @@ void find_free(int slot) {
     closedir((DIR*)g_find_ctx[slot].os_dir2);
     g_find_ctx[slot].os_dir2 = nullptr;
   }
+  for (int i = 0; i < g_find_ctx[slot].mod_dir_count; ++i) {
+    if (g_find_ctx[slot].os_dir_mod[i]) {
+      closedir((DIR*)g_find_ctx[slot].os_dir_mod[i]);
+      g_find_ctx[slot].os_dir_mod[i] = nullptr;
+    }
+  }
 #endif
+  g_find_ctx[slot].mod_dir_count = 0;
+  g_find_ctx[slot].mod_dir_index = 0;
   g_find_ctx[slot].seen.clear();
   g_find_ctx[slot].is_z = false;
   g_find_ctx[slot].opaque_ro = false;
@@ -4080,13 +4098,18 @@ bool find_advance_posix(int slot, void* info, char* matched_name,
   find_ctx& c = g_find_ctx[slot];
   for (;;) {
     if (c.phase == 0) {
-      if (!c.os_dir) { c.phase = 1; continue; }
+      if (!c.os_dir) {
+        c.phase = 1;
+        c.mod_dir_index = 0;
+        continue;
+      }
       errno = 0;
       dirent* e = readdir((DIR*)c.os_dir);
       if (!e) {
         closedir((DIR*)c.os_dir);
         c.os_dir = nullptr;
         c.phase = 1;
+        c.mod_dir_index = 0;
         continue;
       }
       if (find_skip_dot(e->d_name)) continue;
@@ -4095,6 +4118,62 @@ bool find_advance_posix(int slot, void* info, char* matched_name,
       struct stat st;
       char fullp[1100];
       snprintf(fullp, sizeof(fullp), "%s/%s", c.host_path, e->d_name);
+      off_t sz = 0;
+      bool isdir = (e->d_type == DT_DIR);
+      i64 ct = 0, at = 0, mt = 0;
+      if (stat(fullp, &st) == 0) {
+        sz = st.st_size;
+        isdir = S_ISDIR(st.st_mode);
+        ct = (i64)st.st_ctime;
+        at = (i64)st.st_atime;
+        mt = (i64)st.st_mtime;
+      }
+      find_fill_data(info, e->d_name, isdir, sz, ct, at, mt);
+      if (matched_name && matched_cap)
+        snprintf(matched_name, matched_cap, "%s", e->d_name);
+      return true;
+    } else if (c.phase == 1) {
+      if (c.mod_dir_index >= c.mod_dir_count) {
+        c.phase = 2;
+        continue;
+      }
+      if (!c.os_dir_mod[c.mod_dir_index]) {
+        ++c.mod_dir_index;
+        continue;
+      }
+      errno = 0;
+      dirent* e = readdir((DIR*)c.os_dir_mod[c.mod_dir_index]);
+      if (!e) {
+        closedir((DIR*)c.os_dir_mod[c.mod_dir_index]);
+        c.os_dir_mod[c.mod_dir_index] = nullptr;
+        ++c.mod_dir_index;
+        continue;
+      }
+      if (find_skip_dot(e->d_name)) continue;
+      const size_t nlen = strlen(e->d_name);
+      static const char k_tomb_sfx[] = ".shim-removed";
+      const size_t sfx_len = sizeof(k_tomb_sfx) - 1;
+      if (nlen > sfx_len && strcmp(e->d_name + nlen - sfx_len, k_tomb_sfx) == 0) {
+        char base_name[260];
+        size_t b_len = nlen - sfx_len;
+        if (b_len >= sizeof(base_name)) b_len = sizeof(base_name) - 1;
+        memcpy(base_name, e->d_name, b_len);
+        base_name[b_len] = 0;
+        find_seen_push(c, base_name);
+        continue;
+      }
+      if (find_seen_has(c, e->d_name)) continue;
+      if (!find_match(c.pattern, e->d_name)) continue;
+      if (c.is_z) {
+        char child[1024];
+        if (c.z_rel[0]) snprintf(child, sizeof(child), "%s/%s", c.z_rel, e->d_name);
+        else snprintf(child, sizeof(child), "%s", e->d_name);
+        if (trt_vfs_is_z_deleted_rel(child, 1)) continue;
+        find_seen_push(c, e->d_name);
+      }
+      struct stat st;
+      char fullp[1100];
+      snprintf(fullp, sizeof(fullp), "%s/%s", c.host_path_mod[c.mod_dir_index], e->d_name);
       off_t sz = 0;
       bool isdir = (e->d_type == DT_DIR);
       i64 ct = 0, at = 0, mt = 0;
@@ -4125,7 +4204,7 @@ bool find_advance_posix(int slot, void* info, char* matched_name,
         char child[1024];
         if (c.z_rel[0]) snprintf(child, sizeof(child), "%s/%s", c.z_rel, e->d_name);
         else snprintf(child, sizeof(child), "%s", e->d_name);
-        if (trt_vfs_is_z_deleted_rel(child, 1)) continue;
+        if (trt_vfs_is_z_deleted_rel(child, 1) || trt_vfs_is_mod_tombstoned(child)) continue;
       }
       struct stat st;
       char fullp[1100];
@@ -4349,6 +4428,17 @@ void* find_first_file(const u16* name, void* found) {
   if (!is_z) {
     DIR* d = opendir(host);
     if (!d) {
+      if (strstr(dir, "windows\\fonts") || strstr(dir, "windows/fonts") ||
+          strstr(dir, "Windows\\Fonts") || strstr(dir, "Windows/Fonts")) {
+        char font_dir[1024];
+        snprintf(font_dir, sizeof(font_dir), "/usr/share/fonts");
+        d = opendir(font_dir);
+        if (d) {
+          snprintf(host, sizeof(host), "%s", font_dir);
+        }
+      }
+    }
+    if (!d) {
       char line[640];
       snprintf(line, sizeof(line), "kernel32: FindFirstFileExW('%s') -> "
                "INVALID_HANDLE_VALUE (opendir '%s' failed; lasterr=3)", utf8, host);
@@ -4362,7 +4452,30 @@ void* find_first_file(const u16* name, void* found) {
   } else {
     DIR* d_ov = ov[0] ? opendir(ov) : nullptr;
     DIR* d_ro = (ro[0] && !c.opaque_ro) ? opendir(ro) : nullptr;
-    if (!d_ov && !d_ro) {
+    c.mod_dir_count = 0;
+    c.mod_dir_index = 0;
+    for (int i = 0; i < 16; ++i) {
+      c.os_dir_mod[i] = nullptr;
+      c.host_path_mod[i][0] = 0;
+    }
+    int n_overlays = trt_vfs_mod_overlay_count();
+    for (int i = 0; i < n_overlays && c.mod_dir_count < 16; ++i) {
+      char pfx[256] = {}, target[512] = {};
+      int is_redir = 0;
+      if (trt_vfs_get_mod_overlay(i, pfx, sizeof(pfx), target, sizeof(target), &is_redir) == 0 &&
+          !is_redir && (strcmp(pfx, "z:") == 0 || strcmp(pfx, "z") == 0)) {
+        char mod_dir_path[1024];
+        if (zrel[0]) snprintf(mod_dir_path, sizeof(mod_dir_path), "%s/%s", target, zrel);
+        else snprintf(mod_dir_path, sizeof(mod_dir_path), "%s", target);
+        DIR* d_mod = opendir(mod_dir_path);
+        if (d_mod) {
+          int idx = c.mod_dir_count++;
+          c.os_dir_mod[idx] = d_mod;
+          snprintf(c.host_path_mod[idx], sizeof(c.host_path_mod[idx]), "%s", mod_dir_path);
+        }
+      }
+    }
+    if (!d_ov && !d_ro && c.mod_dir_count == 0) {
       char line[640];
       snprintf(line, sizeof(line), "kernel32: FindFirstFileExW('%s') -> "
                "INVALID_HANDLE_VALUE (opendir ov='%s' ro='%s' failed; lasterr=3)",
@@ -4373,7 +4486,7 @@ void* find_first_file(const u16* name, void* found) {
     }
     c.os_dir = d_ov;
     c.os_dir2 = d_ro;
-    c.phase = d_ov ? 0 : 1;
+    c.phase = d_ov ? 0 : (c.mod_dir_count > 0 ? 1 : 2);
     snprintf(c.host_path, sizeof(c.host_path), "%s", ov);
     snprintf(c.host_path2, sizeof(c.host_path2), "%s", ro);
   }

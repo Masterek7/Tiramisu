@@ -969,6 +969,43 @@ int main(int argc, char** argv) {
       CHECK(g_pathtorgn && g_pathtorgn(dc) != 0,
             "PathToRegion returns a region handle for the recorded path");
 
+      // ---- GDI Region Hit-Testing and Operations ----
+      auto g_crrgn = (void*(TRT_GUEST_ABI*)(i32, i32, i32, i32))resolve_gdi("CreateRectRgn");
+      auto g_ptinrgn = (int(TRT_GUEST_ABI*)(void*, int, int))resolve_gdi("PtInRegion");
+      auto g_rectinrgn = (int(TRT_GUEST_ABI*)(void*, const void*))resolve_gdi("RectInRegion");
+      auto g_combinergn = (int(TRT_GUEST_ABI*)(void*, void*, void*, int))resolve_gdi("CombineRgn");
+      auto g_delobj_rgn = (int(TRT_GUEST_ABI*)(void*))resolve_gdi("DeleteObject");
+
+      if (g_crrgn && g_ptinrgn && g_rectinrgn && g_combinergn) {
+        void* r1 = g_crrgn(100, 100, 200, 200);
+        void* r2 = g_crrgn(150, 150, 250, 250);
+        void* rdst = g_crrgn(0, 0, 0, 0);
+
+        CHECK(g_ptinrgn(r1, 150, 150) == 1, "PtInRegion(150, 150) inside [100,200)");
+        CHECK(g_ptinrgn(r1, 100, 100) == 1, "PtInRegion(100, 100) on top-left edge inside [100,200)");
+        CHECK(g_ptinrgn(r1, 200, 200) == 0, "PtInRegion(200, 200) on bottom-right boundary outside");
+        CHECK(g_ptinrgn(r1, 50, 50) == 0, "PtInRegion(50, 50) outside [100,200)");
+
+        i32 rect_inside[4] = {120, 120, 180, 180};
+        i32 rect_overlap[4] = {150, 150, 250, 250};
+        i32 rect_outside[4] = {0, 0, 50, 50};
+        CHECK(g_rectinrgn(r1, rect_inside) == 1, "RectInRegion fully contained inside");
+        CHECK(g_rectinrgn(r1, rect_overlap) == 1, "RectInRegion overlapping edge inside");
+        CHECK(g_rectinrgn(r1, rect_outside) == 0, "RectInRegion outside returns 0");
+
+        // CombineRgn: RGN_AND = 1
+        int c_res = g_combinergn(rdst, r1, r2, 1);
+        CHECK(c_res == 2, "CombineRgn(AND) returns SIMPLEREGION");
+        CHECK(g_ptinrgn(rdst, 175, 175) == 1, "AND region contains intersection (175,175)");
+        CHECK(g_ptinrgn(rdst, 120, 120) == 0, "AND region excludes non-intersection (120,120)");
+
+        if (g_delobj_rgn) {
+          g_delobj_rgn(r1);
+          g_delobj_rgn(r2);
+          g_delobj_rgn(rdst);
+        }
+      }
+
       // ---- GDI+ renders on the same DC surface ----------------------
       auto gp_start = (i32(TRT_GUEST_ABI*)(u64*, const void*, void*))
           resolve_gdiplus("GdiplusStartup");

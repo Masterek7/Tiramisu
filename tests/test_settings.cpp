@@ -366,6 +366,27 @@ int main() {
     CHECK(s_json.vsync == false, "title.json overrides vsync boolean");
     longan::settings_clear_profile();
 
+    // Test mod support in JSON and INI
+    std::string mod_test_dir = root + "/ModTestGame";
+#ifdef _WIN32
+    CreateDirectoryA(mod_test_dir.c_str(), nullptr);
+#else
+    mkdir(mod_test_dir.c_str(), 0777);
+#endif
+    {
+      FILE* fm = fopen((mod_test_dir + "/title.json").c_str(), "wb");
+      fputs("{\n  \"mod\": \"chaos_mode\",\n  \"mod_path\": \"/mods/chaos\"\n}\n", fm);
+      fclose(fm);
+    }
+    longan::settings_load_profile(mod_test_dir, "");
+    longan::host_settings s_mod = longan::settings_get();
+    CHECK(s_mod.mod_profile == "chaos_mode", "title.json sets mod_profile via mod alias");
+    CHECK(s_mod.mod_path == "/mods/chaos", "title.json sets mod_path");
+    CHECK(longan::trt_settings_mod_profile() == "chaos_mode", "trt_settings_mod_profile returns chaos_mode");
+    CHECK(longan::trt_settings_mod_path() == "/mods/chaos", "trt_settings_mod_path returns /mods/chaos");
+    CHECK(longan::trt_settings_mods_enabled() == true, "trt_settings_mods_enabled default true");
+    longan::settings_clear_profile();
+
     // Cleanup title_dir
     longan::settings_clear_profile();
   }

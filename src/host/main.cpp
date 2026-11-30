@@ -1545,6 +1545,84 @@ guest_run_result run_game(const std::string& name, const std::string& exe,
       }
       longan::log_line(pline);
     }
+
+    // Mod overlay arming: loose-file overrides and mod loader subtree redirects
+    trt_vfs_clear_mod_overlays();
+    if (longan::trt_settings_mods_enabled()) {
+      std::string mprofile = longan::trt_settings_mod_profile();
+      std::string mpath = longan::trt_settings_mod_path();
+      if (mprofile.empty()) {
+        const std::string pfiles[] = {
+          titles_dir + "\\mod_profile.txt",
+          g_local_state + "\\mod_profile.txt"
+        };
+        for (const auto& pf : pfiles) {
+          FILE* fp = fopen(pf.c_str(), "rb");
+          if (fp) {
+            char pbuf[256] = {};
+            if (fgets(pbuf, sizeof(pbuf), fp)) {
+              size_t plen = strlen(pbuf);
+              while (plen > 0 && (pbuf[plen-1] == '\r' || pbuf[plen-1] == '\n' || pbuf[plen-1] == ' '))
+                pbuf[--plen] = 0;
+              mprofile = pbuf;
+            }
+            fclose(fp);
+            if (!mprofile.empty()) break;
+          }
+        }
+      }
+
+      std::string candidate_dir;
+      int is_dir = 0;
+      if (!mpath.empty() && trt_vfs_stat(mpath.c_str(), &is_dir, nullptr) == 0 && is_dir) {
+        candidate_dir = mpath;
+      } else {
+        const std::string p_name = mprofile.empty() ? "default" : mprofile;
+        const std::string checks[] = {
+          titles_dir + "\\mods\\" + p_name,
+          titles_dir + "\\mods",
+          game_dir + "\\mods\\" + p_name,
+          game_dir + "\\mods",
+          g_local_state + "\\mods\\" + name + "\\" + p_name,
+          g_local_state + "\\mods\\" + p_name
+        };
+        for (const auto& c : checks) {
+          if (trt_vfs_stat(c.c_str(), &is_dir, nullptr) == 0 && is_dir) {
+            candidate_dir = c;
+            break;
+          }
+        }
+      }
+
+      if (!candidate_dir.empty()) {
+        trt_vfs_set_mod_profile(mprofile.empty() ? "default" : mprofile.c_str());
+        trt_vfs_mount_mod_overlay("z:", candidate_dir.c_str(), 0);
+
+        std::string sub_mods = candidate_dir + "/Mods";
+        if (trt_vfs_stat(sub_mods.c_str(), &is_dir, nullptr) != 0)
+          sub_mods = candidate_dir + "/shimloader/mod";
+        if (trt_vfs_stat(sub_mods.c_str(), &is_dir, nullptr) == 0 && is_dir) {
+          trt_vfs_mount_mod_overlay("z:\\Mods", sub_mods.c_str(), 1);
+        }
+
+        std::string sub_paks = candidate_dir + "/LogicMods";
+        if (trt_vfs_stat(sub_paks.c_str(), &is_dir, nullptr) != 0)
+          sub_paks = candidate_dir + "/shimloader/pak";
+        if (trt_vfs_stat(sub_paks.c_str(), &is_dir, nullptr) == 0 && is_dir) {
+          trt_vfs_mount_mod_overlay("z:\\LogicMods", sub_paks.c_str(), 1);
+        }
+
+        std::string sub_bepinex = candidate_dir + "/BepInEx";
+        if (trt_vfs_stat(sub_bepinex.c_str(), &is_dir, nullptr) == 0 && is_dir) {
+          trt_vfs_mount_mod_overlay("z:\\BepInEx", sub_bepinex.c_str(), 1);
+        }
+
+        char mline[600];
+        snprintf(mline, sizeof(mline), "profile: mod overlay armed (profile='%s', dir='%s')",
+                 trt_vfs_get_mod_profile(), candidate_dir.c_str());
+        longan::log_line(mline);
+      }
+    }
   }
   // A game that ships on a disc image: mount it as D: (read-only, lazily
   // extracted) and run the exe out of the image, so every one of its path

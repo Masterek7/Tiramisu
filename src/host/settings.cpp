@@ -349,6 +349,9 @@ std::string host_settings::to_ini() const {
            "audio_buffer_ms=%d\ninput_deadzone=%d\ntexture_quality=%d\n",
            audio_buffer_ms, input_deadzone, texture_quality);
   s += buf;
+  if (!mod_profile.empty()) s += "mod_profile=" + mod_profile + "\n";
+  if (!mod_path.empty()) s += "mod_path=" + mod_path + "\n";
+  if (!mods_enabled) s += "mods_enabled=0\n";
   return s;
 }
 
@@ -433,6 +436,12 @@ int host_settings::apply_ini(const std::string& text) {
       input_deadzone = clampi(atoi(val.c_str()), 0, 50);
     } else if (key == "texture_quality") {
       texture_quality = clampi(atoi(val.c_str()), 0, 3);
+    } else if (key == "mod_profile") {
+      mod_profile = val.size() > 256 ? val.substr(0, 256) : val;
+    } else if (key == "mod_path") {
+      mod_path = val.size() > 1024 ? val.substr(0, 1024) : val;
+    } else if (key == "mods_enabled") {
+      mods_enabled = (val == "1" || val == "true");
     } else {
       continue;  // Unknown keys do not count toward the applied total.
     }
@@ -464,7 +473,8 @@ static std::string settings_environment_ini() {
       "fsb_decode",     "crash_report",       "resolution_scale",
       "frame_rate_cap", "memory_budget_mb",   "deferred_vmem_threshold_mb", "vsync",
       "shader_cache",   "audio_buffer_ms",    "input_deadzone",
-      "texture_quality", "log_lines"};
+      "texture_quality", "log_lines",
+      "mod_profile",    "mod_path",           "mods_enabled"};
   std::string text;
   for (const char* key : k_keys) {
     std::string env = "TIRAMISU_";
@@ -620,6 +630,7 @@ std::string settings_read_user_json_profile(const std::string& dir) {
       if (input.empty()) return {};
       if (key == "args") key = "launch_args";
       else if (key == "input") key = "default_input";
+      else if (key == "mod" || key == "mods") key = "mod_profile";
       if (input.front() == '"') {
         std::string text;
         if (!read_json_string(input, text)) return {};
@@ -1086,6 +1097,21 @@ int trt_settings_input_deadzone() {
 int trt_settings_texture_quality() {
   std::lock_guard<std::mutex> lk(g_mu);
   return g_live.texture_quality;
+}
+
+std::string trt_settings_mod_profile() {
+  std::lock_guard<std::mutex> lk(g_mu);
+  return g_live.mod_profile;
+}
+
+std::string trt_settings_mod_path() {
+  std::lock_guard<std::mutex> lk(g_mu);
+  return g_live.mod_path;
+}
+
+bool trt_settings_mods_enabled() {
+  std::lock_guard<std::mutex> lk(g_mu);
+  return g_live.mods_enabled;
 }
 
 } // namespace longan

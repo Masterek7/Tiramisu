@@ -526,8 +526,40 @@ void* TRT_GUEST_ABI trt_CreateEllipticRgn(int x1, int y1, int x2, int y2) {
   return trt_CreateRectRgn(x1, y1, x2, y2);
 }
 int TRT_GUEST_ABI trt_CombineRgn(void* hrgnDst, void* hrgnSrc1, void* hrgnSrc2, int iMode) {
-  (void)hrgnDst; (void)hrgnSrc1; (void)hrgnSrc2; (void)iMode;
-  return 2;  // SIMPLEREGION
+  gdi_obj* dst = obj_by_handle((u32)(uintptr_t)hrgnDst);
+  gdi_obj* s1 = obj_by_handle((u32)(uintptr_t)hrgnSrc1);
+  gdi_obj* s2 = obj_by_handle((u32)(uintptr_t)hrgnSrc2);
+  if (!dst || dst->type != TRT_GDI_OBJ_REGION || !s1 || s1->type != TRT_GDI_OBJ_REGION) {
+    log_line("gdi32: CombineRgn(bad handle) -> ERROR");
+    return 0;
+  }
+  if (iMode == 5) { // RGN_COPY
+    dst->rg_l = s1->rg_l; dst->rg_t = s1->rg_t;
+    dst->rg_r = s1->rg_r; dst->rg_b = s1->rg_b;
+  } else if (iMode == 1) { // RGN_AND
+    if (!s2 || s2->type != TRT_GDI_OBJ_REGION) return 0;
+    dst->rg_l = (s1->rg_l > s2->rg_l) ? s1->rg_l : s2->rg_l;
+    dst->rg_t = (s1->rg_t > s2->rg_t) ? s1->rg_t : s2->rg_t;
+    dst->rg_r = (s1->rg_r < s2->rg_r) ? s1->rg_r : s2->rg_r;
+    dst->rg_b = (s1->rg_b < s2->rg_b) ? s1->rg_b : s2->rg_b;
+  } else if (iMode == 2) { // RGN_OR
+    if (!s2 || s2->type != TRT_GDI_OBJ_REGION) return 0;
+    dst->rg_l = (s1->rg_l < s2->rg_l) ? s1->rg_l : s2->rg_l;
+    dst->rg_t = (s1->rg_t < s2->rg_t) ? s1->rg_t : s2->rg_t;
+    dst->rg_r = (s1->rg_r > s2->rg_r) ? s1->rg_r : s2->rg_r;
+    dst->rg_b = (s1->rg_b > s2->rg_b) ? s1->rg_b : s2->rg_b;
+  } else if (iMode == 4) { // RGN_DIFF (s1 - s2)
+    if (!s2 || s2->type != TRT_GDI_OBJ_REGION) return 0;
+    if (s2->rg_l <= s1->rg_l && s2->rg_t <= s1->rg_t &&
+        s2->rg_r >= s1->rg_r && s2->rg_b >= s1->rg_b) {
+      dst->rg_l = dst->rg_t = dst->rg_r = dst->rg_b = 0;
+    } else {
+      dst->rg_l = s1->rg_l; dst->rg_t = s1->rg_t;
+      dst->rg_r = s1->rg_r; dst->rg_b = s1->rg_b;
+    }
+  }
+  if (dst->rg_r <= dst->rg_l || dst->rg_b <= dst->rg_t) return 1; // NULLREGION
+  return 2; // SIMPLEREGION
 }
 int TRT_GUEST_ABI trt_OffsetRgn(void* hrgn, int x, int y) {
   gdi_obj* o = obj_by_handle((u32)(uintptr_t)hrgn);
@@ -540,12 +572,30 @@ int TRT_GUEST_ABI trt_OffsetRgn(void* hrgn, int x, int y) {
   return 2;
 }
 int TRT_GUEST_ABI trt_PtInRegion(void* hrgn, int x, int y) {
-  (void)hrgn; (void)x; (void)y;
-  return 1;
+  gdi_obj* o = obj_by_handle((u32)(uintptr_t)hrgn);
+  if (!o || o->type != TRT_GDI_OBJ_REGION) {
+    log_line("gdi32: PtInRegion(bad handle) -> 0");
+    return 0;
+  }
+  if (o->rg_r <= o->rg_l || o->rg_b <= o->rg_t) return 0;
+  return (x >= o->rg_l && x < o->rg_r && y >= o->rg_t && y < o->rg_b) ? 1 : 0;
 }
 int TRT_GUEST_ABI trt_RectInRegion(void* hrgn, const void* lprect) {
-  (void)hrgn; (void)lprect;
-  return 1;
+  if (!lprect) return 0;
+  gdi_obj* o = obj_by_handle((u32)(uintptr_t)hrgn);
+  if (!o || o->type != TRT_GDI_OBJ_REGION) {
+    log_line("gdi32: RectInRegion(bad handle) -> 0");
+    return 0;
+  }
+  if (o->rg_r <= o->rg_l || o->rg_b <= o->rg_t) return 0;
+  const i32* r = (const i32*)lprect;
+  i32 rl = r[0], rt = r[1], rr = r[2], rb = r[3];
+  if (rr <= rl || rb <= rt) return 0;
+  i32 il = (rl > o->rg_l) ? rl : o->rg_l;
+  i32 it = (rt > o->rg_t) ? rt : o->rg_t;
+  i32 ir = (rr < o->rg_r) ? rr : o->rg_r;
+  i32 ib = (rb < o->rg_b) ? rb : o->rg_b;
+  return (ir > il && ib > it) ? 1 : 0;
 }
 int TRT_GUEST_ABI trt_GetRgnBox(void* hrgn, void* lprc) {
   gdi_obj* o = obj_by_handle((u32)(uintptr_t)hrgn);

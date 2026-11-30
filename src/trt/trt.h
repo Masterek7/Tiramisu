@@ -320,6 +320,16 @@ int trt_vfs_remove_dir_utf16(const u16* guest_path, u32* win_err_out);
 int trt_vfs_ensure_parents(const char* host_path);
 int trt_vfs_mkdir_p(const char* host_dir);
 int trt_vfs_stat(const char* host_path, int* is_dir, u64* size_out);
+// ---- VFS Mod Overlays & Profile ----
+int trt_vfs_mount_mod_overlay(const char* guest_prefix, const char* host_overlay_dir, int is_redirect);
+void trt_vfs_unmount_mod_overlay(const char* guest_prefix);
+void trt_vfs_clear_mod_overlays(void);
+void trt_vfs_set_mod_profile(const char* profile_name);
+const char* trt_vfs_get_mod_profile(void);
+int trt_vfs_mod_overlay_count(void);
+int trt_vfs_get_mod_overlay(int index, char* prefix_out, size_t prefix_cap,
+                            char* host_out, size_t host_cap, int* is_redirect_out);
+int trt_vfs_is_mod_tombstoned(const char* z_rel);
 void trt_bridge_set_exe_path(const char* zpath);
 void trt_bridge_set_cmd_args(const char* args);
 void trt_bridge_set_cwd(const char* guest_dir);

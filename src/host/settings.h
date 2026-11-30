@@ -63,6 +63,11 @@ struct host_settings {
   int input_deadzone = 15;             // gamepad deadzone %, 0..50
   int texture_quality = 2;             // 0=low, 1=med, 2=high, 3=ultra
 
+  // ---- mod support ----
+  std::string mod_profile;             // active mod profile name (e.g. "default")
+  std::string mod_path;                // optional explicit host path for mods
+  bool mods_enabled = true;            // master toggle for mod overlays
+
   std::string to_ini() const;
   // Apply parsed ini on top of the current values (missing keys keep
   // defaults). Returns the number of keys applied (0 for an empty file).
@@ -138,6 +143,9 @@ int trt_settings_audio_buffer_ms();
 int trt_settings_input_deadzone();
 int trt_settings_texture_quality();
 int trt_settings_deferred_vmem_threshold_mb();
+std::string trt_settings_mod_profile();
+std::string trt_settings_mod_path();
+bool trt_settings_mods_enabled();
 // Directory for the persistent SPIR-V->HLSL cache (<LocalState>\cache\shaders).
 // C linkage so the bridge can take it as a weak symbol.
 extern "C" const char* trt_settings_shader_cache_dir();
