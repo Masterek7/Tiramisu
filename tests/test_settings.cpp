@@ -58,7 +58,8 @@ int main() {
   const auto d = longan::settings_get();
   CHECK(d.mouse_speed == 50 && d.wheel_speed == 50 && d.pad_vibration &&
             d.write_watch && d.os_major == 10 && d.os_build == 19045 &&
-            d.default_input == "auto" && d.log_lines == 14,
+            d.default_input == "auto" && d.log_lines == 14 &&
+            d.deferred_vmem_threshold_mb == 16,
         "defaults with no settings.ini present");
 
   // 2. store -> save -> load round-trip
@@ -75,6 +76,7 @@ int main() {
   s.steam_auth = false;
   s.show_qr = false;
   s.log_lines = 30;
+  s.deferred_vmem_threshold_mb = 32;
   longan::settings_store(s, root);
   CHECK(read_file(root + "/settings.ini").find("mouse_speed=88") !=
             std::string::npos,
@@ -84,7 +86,7 @@ int main() {
   CHECK(r.default_input == "pad2kbm" && r.mouse_speed == 88 &&
             r.wheel_speed == 12 && !r.pad_vibration && !r.write_watch &&
             !r.steam_auth && !r.show_qr && r.log_lines == 30 &&
-            r.win11_personality,
+            r.win11_personality && r.deferred_vmem_threshold_mb == 32,
         "round-trip restores every field");
 
   // 3. bridge getters see the same values
@@ -96,6 +98,8 @@ int main() {
         "trt_settings_write_watch reports stored false");
   CHECK(longan::trt_settings_pad_vibration() == false,
         "trt_settings_pad_vibration reports stored false");
+  CHECK(longan::trt_settings_deferred_vmem_threshold_mb() == 32,
+        "trt_settings_deferred_vmem_threshold_mb reports stored value");
 
   // 4. partial INI: unknown keys ignored, missing keys keep defaults
   {

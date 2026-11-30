@@ -332,6 +332,7 @@ trt_vmem_commit_fn g_vmem_commit = nullptr;
 trt_vmem_decommit_fn g_vmem_decommit = nullptr;
 std::atomic<bool> g_va_defer_data{false};
 std::atomic<bool> g_va_has_deferred_data{false};
+std::atomic<size_t> g_va_defer_threshold{16ULL * 1024 * 1024};
 
 unsigned va_prot_bits(u32 wp) {
   switch (wp & 0xFFu) {
@@ -518,6 +519,14 @@ extern "C" void trt_set_vmem_hooks(trt_vmem_reserve_fn reserve_fn,
 
 extern "C" void trt_va_enable_deferred_data(int enabled) {
   g_va_defer_data.store(enabled != 0);
+}
+
+extern "C" void trt_va_set_deferred_threshold(size_t bytes) {
+  g_va_defer_threshold.store(bytes ? bytes : (16ULL * 1024 * 1024));
+}
+
+extern "C" size_t trt_va_get_deferred_threshold() {
+  return g_va_defer_threshold.load();
 }
 
 // The logical MEM_COMMIT state is already visible through VirtualQuery.
@@ -1009,7 +1018,7 @@ void* TRT_STDCALL trt_VirtualAlloc(void* addr, u64 bytes, u32 type, u32 prot) {
   const size_t sz = (size_t)(bytes ? ((bytes + 4095ULL) & ~4095ULL) : 4096ULL);
   const bool want_commit = (type & 0x1000u) != 0;
   bool defer_data = g_va_defer_data.load() && want_commit && !addr && !write_watch &&
-      prot == 0x04u && (type & ~0x00103000u) == 0 && sz >= 128ULL * 1024 * 1024;
+      prot == 0x04u && (type & ~0x00103000u) == 0 && sz >= g_va_defer_threshold.load();
   trt_vmem_reserve_fn rfn = nullptr;
   if (!want_commit || defer_data) {
     std::lock_guard<std::mutex> lk(g_va_mu);
@@ -8824,6 +8833,20 @@ int TRT_STDCALL trt_GetFileAttributesExW(const u16* name, u32 level, void* info)
   (void)level;
   int is_dir = 0;
   u64 sz = 0;
+  // If an overlaid write file exists (e.g. in C:\_d_write or C:\_z_write),
+  // return its stats directly.
+  char host[1024];
+  if (trt_vfs_resolve_utf16_rw(name, 0, host, sizeof(host)) == 0 &&
+      trt_vfs_stat(host, &is_dir, &sz) == 0) {
+    u32* d = (u32*)info;
+    memset(d, 0, 36);
+    d[0] = is_dir ? 0x10u : 0x80u;
+    if (!is_dir) {
+      d[7] = (u32)(sz >> 32);
+      d[8] = (u32)(sz & 0xFFFFFFFFu);
+    }
+    return 1;
+  }
   // Disc images answer from their own records: a size query never extracts
   // the file (a 2 GB pak must not be copied to answer "how big is it?").
   if (trt_vfs_is_image_utf16(name)) {
@@ -8842,7 +8865,6 @@ int TRT_STDCALL trt_GetFileAttributesExW(const u16* name, u32 level, void* info)
     }
     return 1;
   }
-  char host[1024];
   const bool local_ok =
       trt_vfs_resolve_utf16_rw(name, 0, host, sizeof(host)) == 0 &&
       trt_vfs_stat(host, &is_dir, &sz) == 0;

@@ -56,6 +56,7 @@ struct host_settings {
   int resolution_scale = 100;          // render resolution %, 50..200
   int frame_rate_cap = 60;             // 0=unlimited, 30, 60, 120
   int memory_budget_mb = 4096;         // guest heap cap, 1024..8192
+  int deferred_vmem_threshold_mb = 16; // deferred virtual commit threshold, 1..512
   bool vsync = true;                   // present with VSync
   bool shader_cache = true;             // cache compiled SPIR-V->HLSL
   int audio_buffer_ms = 20;            // WASAPI buffer, 10..50
@@ -134,6 +135,7 @@ bool trt_settings_shader_cache();
 int trt_settings_audio_buffer_ms();
 int trt_settings_input_deadzone();
 int trt_settings_texture_quality();
+int trt_settings_deferred_vmem_threshold_mb();
 // Directory for the persistent SPIR-V->HLSL cache (<LocalState>\cache\shaders).
 // C linkage so the bridge can take it as a weak symbol.
 extern "C" const char* trt_settings_shader_cache_dir();

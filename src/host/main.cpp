@@ -1013,6 +1013,7 @@ void host_exit_trap(int code) {
 }
 
 static void describe_fault_pc(uintptr_t pc, char* out, size_t cap) {
+  const char* domain = "HOST";
   const char* module = "unknown";
   uintptr_t offset = pc;
   char native_name[MAX_PATH]{};
@@ -1021,17 +1022,27 @@ static void describe_fault_pc(uintptr_t pc, char* out, size_t cap) {
     offset = pc - reinterpret_cast<uintptr_t>(memory.AllocationBase);
     const char* guest = trt_images_name(memory.AllocationBase);
     if (guest) {
+      domain = "GUEST";
       module = guest;
+    } else if (GetModuleFileNameA(static_cast<HMODULE>(memory.AllocationBase),
+                                  native_name, sizeof(native_name))) {
+      domain = "HOST";
+      const char* leaf = strrchr(native_name, '\\');
+      module = leaf ? leaf + 1 : native_name;
     } else {
-      if (GetModuleFileNameA(static_cast<HMODULE>(memory.AllocationBase),
-                             native_name, sizeof(native_name))) {
-        const char* leaf = strrchr(native_name, '\\');
-        module = leaf ? leaf + 1 : native_name;
+      const DWORD prot = memory.Protect & 0xFF;
+      if (prot == PAGE_EXECUTE || prot == PAGE_EXECUTE_READ ||
+          prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY) {
+        domain = "JIT";
+        module = "dynamic_jit";
+      } else {
+        domain = "HOST";
+        module = "anon_mem";
       }
     }
   }
 
-  snprintf(out, cap, "%s+0x%llx (pc=%p)", module,
+  snprintf(out, cap, "[%s] %s+0x%llx (pc=%p)", domain, module,
            static_cast<unsigned long long>(offset), reinterpret_cast<void*>(pc));
 }
 
@@ -1430,6 +1441,8 @@ guest_run_result run_game(const std::string& name, const std::string& exe,
                  &uwp_log,       &uwp_register_unwind, &uwp_unregister_unwind};
   trt_set_vmem_hooks(&uwp_reserve, &uwp_commit, &uwp_decommit);
   trt_va_enable_deferred_data(1);
+  const int def_thresh = longan::trt_settings_deferred_vmem_threshold_mb();
+  trt_va_set_deferred_threshold((def_thresh > 0 ? (size_t)def_thresh : 16ULL) * 1024 * 1024);
   trt_bridge_boot(&be);
   trt_bridge_register_kernel32();
   trt_bridge_register_nvapi();  // nvapi/nvml/atiadl honest not-supported stubs
@@ -4539,6 +4552,42 @@ static LONG WINAPI startup_veh_filter(EXCEPTION_POINTERS* ep) {
     }
     fflush(fp);
     fclose(fp);
+  }
+  if (!g_local_state.empty()) {
+    longan::crash_report_input rep;
+    char why[352];
+    char top_where[256] = "unknown";
+    if (ep->ExceptionRecord) {
+      describe_fault_pc(reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress),
+                        top_where, sizeof(top_where));
+    }
+    snprintf(why, sizeof(why), "startup veh fault: 0x%08lx at %s",
+             (unsigned long)code, top_where);
+    rep.reason = why;
+    if (ep->ContextRecord) {
+      const CONTEXT& c = *ep->ContextRecord;
+      char d[512];
+      snprintf(d, sizeof(d),
+               "rip=%llx rsp=%llx rbp=%llx rax=%llx\n"
+               "rbx=%llx rcx=%llx rdx=%llx rsi=%llx\n"
+               "rdi=%llx r8=%llx r9=%llx r10=%llx\n"
+               "r11=%llx r12=%llx r13=%llx r14=%llx r15=%llx",
+               (unsigned long long)c.Rip, (unsigned long long)c.Rsp,
+               (unsigned long long)c.Rbp, (unsigned long long)c.Rax,
+               (unsigned long long)c.Rbx, (unsigned long long)c.Rcx,
+               (unsigned long long)c.Rdx, (unsigned long long)c.Rsi,
+               (unsigned long long)c.Rdi, (unsigned long long)c.R8,
+               (unsigned long long)c.R9, (unsigned long long)c.R10,
+               (unsigned long long)c.R11, (unsigned long long)c.R12,
+               (unsigned long long)c.R13, (unsigned long long)c.R14,
+               (unsigned long long)c.R15);
+      rep.detail = d;
+    }
+    rep.settings_ini = longan::settings_get().to_ini();
+    char tail[8192] = {};
+    longan::log_get_recent(tail, sizeof(tail));
+    rep.log_tail = tail;
+    longan::crash_report_write(g_local_state, rep);
   }
   longan::log_line(buf);
   recording.clear(std::memory_order_release);

@@ -797,22 +797,23 @@ int trt_vfs_resolve_utf16_rw(const u16* guest_path, int for_write, char* out,
     vfs_unlock();
     return -1;
   }
-  if (strcmp(drv, "z:") == 0) {
+  if (strcmp(drv, "z:") == 0 || strcmp(drv, "d:") == 0) {
     const vfs_mount* cm = find_mount("c:");
     if (cm) {
       ensure_whiteouts_loaded_locked(cm->target);
-      char ov[1024], zpath[1024], rel_lower[1024];
+      char ov[1024], base_path[1024], rel_lower[1024];
       to_lower_rel(rest, rel_lower, sizeof(rel_lower));
-      join_norm(ov, sizeof(ov), cm->target, "/_z_write", rest);
+      const char* sub = (strcmp(drv, "d:") == 0) ? "/_d_write" : "/_z_write";
+      join_norm(ov, sizeof(ov), cm->target, sub, rest);
       if (for_write) {
         vfs_unlock();
         snprintf(out, out_cap, "%s", ov);
         return 0;
       }
-      join_norm(zpath, sizeof(zpath), m->target, "", rest);
+      join_norm(base_path, sizeof(base_path), m->target, "", rest);
       int ov_dir = 0;
       const bool ov_exists = (trt_vfs_stat(ov, &ov_dir, nullptr) == 0);
-      const bool whited_out = is_rel_whited_out_locked(rel_lower, ov_exists);
+      const bool whited_out = (strcmp(drv, "z:") == 0) ? is_rel_whited_out_locked(rel_lower, ov_exists) : false;
       vfs_unlock();
       if (whited_out) {
         // Point at absent ov path (or cleaned ov) so stat/open returns ENOENT
@@ -820,12 +821,12 @@ int trt_vfs_resolve_utf16_rw(const u16* guest_path, int for_write, char* out,
         return 0;
       }
       if (ov_exists) {
-        if (!ov_dir || (*rest != '\0' && trt_vfs_stat(zpath, nullptr, nullptr) != 0)) {
+        if (!ov_dir || (*rest != '\0' && trt_vfs_stat(base_path, nullptr, nullptr) != 0)) {
           snprintf(out, out_cap, "%s", ov);
           return 0;
         }
       }
-      snprintf(out, out_cap, "%s", zpath);
+      snprintf(out, out_cap, "%s", base_path);
       trt_vfs_resolve_case_insensitive(out, out_cap);
       return 0;
     }

@@ -69,6 +69,7 @@ constexpr dashboard_setting<int> dashboard_numbers[] = {
     {"frame_rate_cap", &host_settings::frame_rate_cap},
     {"resolution_scale", &host_settings::resolution_scale},
     {"memory_budget_mb", &host_settings::memory_budget_mb},
+    {"deferred_vmem_threshold_mb", &host_settings::deferred_vmem_threshold_mb},
     {"input_deadzone", &host_settings::input_deadzone},
     {"audio_buffer_ms", &host_settings::audio_buffer_ms},
     {"texture_quality", &host_settings::texture_quality},
@@ -339,8 +340,8 @@ std::string host_settings::to_ini() const {
   snprintf(buf, sizeof(buf), "log_lines=%d\n", log_lines);
   s += buf;
   snprintf(buf, sizeof(buf),
-           "resolution_scale=%d\nframe_rate_cap=%d\nmemory_budget_mb=%d\n",
-           resolution_scale, frame_rate_cap, memory_budget_mb);
+           "resolution_scale=%d\nframe_rate_cap=%d\nmemory_budget_mb=%d\ndeferred_vmem_threshold_mb=%d\n",
+           resolution_scale, frame_rate_cap, memory_budget_mb, deferred_vmem_threshold_mb);
   s += buf;
   s += vsync ? "vsync=1\n" : "vsync=0\n";
   s += shader_cache ? "shader_cache=1\n" : "shader_cache=0\n";
@@ -420,6 +421,8 @@ int host_settings::apply_ini(const std::string& text) {
       frame_rate_cap = clampi(atoi(val.c_str()), 0, 120);
     } else if (key == "memory_budget_mb") {
       memory_budget_mb = clampi(atoi(val.c_str()), 1024, 8192);
+    } else if (key == "deferred_vmem_threshold_mb") {
+      deferred_vmem_threshold_mb = clampi(atoi(val.c_str()), 1, 512);
     } else if (key == "vsync") {
       vsync = (val == "1" || val == "true");
     } else if (key == "shader_cache") {
@@ -459,7 +462,7 @@ static std::string settings_environment_ini() {
       "os_major",       "os_minor",           "os_build",
       "win11_personality", "write_watch",     "steam_auth",
       "fsb_decode",     "crash_report",       "resolution_scale",
-      "frame_rate_cap", "memory_budget_mb",   "vsync",
+      "frame_rate_cap", "memory_budget_mb",   "deferred_vmem_threshold_mb", "vsync",
       "shader_cache",   "audio_buffer_ms",    "input_deadzone",
       "texture_quality", "log_lines"};
   std::string text;
@@ -978,6 +981,11 @@ int trt_settings_memory_budget_mb() {
   return g_live.memory_budget_mb;
 }
 
+int trt_settings_deferred_vmem_threshold_mb() {
+  std::lock_guard<std::mutex> lk(g_mu);
+  return g_live.deferred_vmem_threshold_mb;
+}
+
 bool trt_settings_fsb_decode() {
   std::lock_guard<std::mutex> lk(g_mu);
   return g_live.fsb_decode;
@@ -1039,6 +1047,9 @@ int trt_settings_input_deadzone(void) {
 }
 int trt_settings_memory_budget_mb(void) {
   return longan::trt_settings_memory_budget_mb();
+}
+int trt_settings_deferred_vmem_threshold_mb(void) {
+  return longan::trt_settings_deferred_vmem_threshold_mb();
 }
 int trt_settings_audio_buffer_ms() {
   return longan::trt_settings_audio_buffer_ms();
