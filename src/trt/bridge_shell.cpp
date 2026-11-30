@@ -305,6 +305,18 @@ void* TRT_GUEST_ABI shell_ShellExecuteW(void* hwnd, const u16* verb,
   return (void*)(uintptr_t)2;  // SE_ERR_NOASSOC, a named failure
 }
 
+void* TRT_GUEST_ABI shell_ShellExecuteA(void* hwnd, const char* verb,
+                                        const char* file, const char* args,
+                                        const char* dir, int show) {
+  (void)hwnd; (void)show; (void)dir; (void)args;
+  char line[128];
+  snprintf(line, sizeof(line),
+           "shell: ShellExecuteA verb=%s -> 2 (SE_ERR_NOASSOC: no shell)",
+           verb ? verb : "?");
+  log_line(line);
+  return (void*)(uintptr_t)2;  // SE_ERR_NOASSOC, a named failure
+}
+
 // ---- ILFree/ILCreateFromPath come in pairs; no shell item parsing here ----
 void TRT_GUEST_ABI shell_ILFree(void* pidl) { free(pidl); }
 
@@ -674,6 +686,7 @@ int trt_bridge_register_shell(void) {
       {"ShellExecuteExW", (void*)&shell_ShellExecuteExW},
       {"ShellExecuteExA", (void*)&shell_ShellExecuteExA},
       {"ShellExecuteW", (void*)&shell_ShellExecuteW},
+      {"ShellExecuteA", (void*)&shell_ShellExecuteA},
       {"ILFree", (void*)&shell_ILFree},
       {"SHCreateDirectoryExW", (void*)&shell_SHCreateDirectoryExW},
       {"CommandLineToArgvW", (void*)&shell_CommandLineToArgvW},

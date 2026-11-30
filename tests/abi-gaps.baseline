@@ -836,7 +836,6 @@ imm32.dll!ImmAssociateContextEx
 imm32.dll!ImmDisableIME
 imm32.dll!ImmGetCandidateListCountW
 imm32.dll!ImmGetCandidateListW
-imm32.dll!ImmGetCompositionFontW
 imm32.dll!ImmGetCompositionStringA
 imm32.dll!ImmGetConversionStatus
 imm32.dll!ImmGetDefaultIMEWnd
@@ -844,7 +843,6 @@ imm32.dll!ImmGetIMEFileNameA
 imm32.dll!ImmGetOpenStatus
 imm32.dll!ImmGetVirtualKey
 imm32.dll!ImmIsIME
-imm32.dll!ImmSetCompositionFontW
 imm32.dll!ImmSetCompositionStringW
 imm32.dll!ImmSetOpenStatus
 iphlpapi.dll!GetAdaptersAddresses
@@ -1744,7 +1742,6 @@ shfolder.dll!SHGetPathFromIDListW
 shfolder.dll!SHGetPropertyStoreForWindow
 shfolder.dll!SetCurrentProcessExplicitAppUserModelID
 shfolder.dll!ShellExecuteExW
-shfolder.dll!ShellExecuteW
 shfolder.dll!Shell_NotifyIconGetRect
 shfolder.dll!Shell_NotifyIconW
 shlwapi.dll!PathAppendW
