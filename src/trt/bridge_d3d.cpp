@@ -15,6 +15,7 @@
 // IDXGIFactory2 = 25 slots).
 #include "bridge_d3d.h"
 #include "bridge_d3d12.h"
+#include "bridge_esram.h"
 #include "input.h"
 #include "thunk.h"
 
@@ -1568,7 +1569,18 @@ public:
   }
   HRESULT STDMETHODCALLTYPE CreateBuffer(const D3D11_BUFFER_DESC* a, const D3D11_SUBRESOURCE_DATA* b, ID3D11Buffer** c) override { ScopedNativeTls tls; return m_real->CreateBuffer(a, b, c); }
   HRESULT STDMETHODCALLTYPE CreateTexture1D(const D3D11_TEXTURE1D_DESC* a, const D3D11_SUBRESOURCE_DATA* b, ID3D11Texture1D** c) override { ScopedNativeTls tls; return m_real->CreateTexture1D(a, b, c); }
-  HRESULT STDMETHODCALLTYPE CreateTexture2D(const D3D11_TEXTURE2D_DESC* a, const D3D11_SUBRESOURCE_DATA* b, ID3D11Texture2D** c) override { ScopedNativeTls tls; return m_real->CreateTexture2D(a, b, c); }
+  HRESULT STDMETHODCALLTYPE CreateTexture2D(const D3D11_TEXTURE2D_DESC* a, const D3D11_SUBRESOURCE_DATA* b, ID3D11Texture2D** c) override {
+    ScopedNativeTls tls;
+    HRESULT hr = m_real->CreateTexture2D(a, b, c);
+    if (SUCCEEDED(hr) && a && c && *c) {
+      if (a->BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL)) {
+        if (trt_esram_qualify_and_alloc(a->Width, a->Height, static_cast<uint32_t>(a->Format), a->BindFlags, "D3D11_RT_DS") == 0) {
+          (*c)->SetEvictionPriority(DXGI_RESOURCE_PRIORITY_MAXIMUM);
+        }
+      }
+    }
+    return hr;
+  }
   HRESULT STDMETHODCALLTYPE CreateTexture3D(const D3D11_TEXTURE3D_DESC* a, const D3D11_SUBRESOURCE_DATA* b, ID3D11Texture3D** c) override { ScopedNativeTls tls; return m_real->CreateTexture3D(a, b, c); }
   HRESULT STDMETHODCALLTYPE CreateShaderResourceView(ID3D11Resource* a, const D3D11_SHADER_RESOURCE_VIEW_DESC* b, ID3D11ShaderResourceView** c) override { ScopedNativeTls tls; return m_real->CreateShaderResourceView(a, b, c); }
   HRESULT STDMETHODCALLTYPE CreateUnorderedAccessView(ID3D11Resource* a, const D3D11_UNORDERED_ACCESS_VIEW_DESC* b, ID3D11UnorderedAccessView** c) override { ScopedNativeTls tls; return m_real->CreateUnorderedAccessView(a, b, c); }

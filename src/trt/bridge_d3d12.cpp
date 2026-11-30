@@ -1762,7 +1762,7 @@ struct d3d12_cmd_list : com_base {
   u32 type = 0;
   bool closed = false;
   u32 draws = 0;
-  struct draw_rec { u32 verts, insts, sv, siv; };
+  struct draw_rec { u32 verts, insts, sv, siv; u32 is_indexed; i32 base_vertex; };
   std::vector<draw_rec> recorded_draws;  // submission replay payload
   u32 dispatches = 0;
   u32 clears = 0;
@@ -1871,7 +1871,7 @@ void TRT_GUEST_ABI cmd_draw_inst(void* self, u32 verts, u32 insts, u32 sv,
                                  u32 siv) {
   auto* cl = (d3d12_cmd_list*)self;
   ++cl->draws;
-  cl->recorded_draws.push_back({verts, insts, sv, siv});
+  cl->recorded_draws.push_back({verts, insts, sv, siv, 0, 0});
   // fail-visible: the draw is RECORDED into the list (offline never renders);
   // the TRIANGLE GATE asserts this line exists in the host log.
   char line[96];
@@ -1880,7 +1880,17 @@ void TRT_GUEST_ABI cmd_draw_inst(void* self, u32 verts, u32 insts, u32 sv,
            verts, insts, sv, siv, cl->draws);
   trt_core_log(line);
 }
-void TRT_GUEST_ABI cmd_draw_idx(void* self, u32, u32, u32, i32, u32) { ++((d3d12_cmd_list*)self)->draws; }
+void TRT_GUEST_ABI cmd_draw_idx(void* self, u32 count, u32 insts, u32 start_idx,
+                                i32 base_vert, u32 start_inst) {
+  auto* cl = (d3d12_cmd_list*)self;
+  ++cl->draws;
+  cl->recorded_draws.push_back({count, insts, start_idx, start_inst, 1, base_vert});
+  char line[96];
+  snprintf(line, sizeof(line),
+           "d3d12: cl DrawIndexedInstanced(%u,%u,%u,%d,%u) recorded (draws=%u)",
+           count, insts, start_idx, base_vert, start_inst, cl->draws);
+  trt_core_log(line);
+}
 void TRT_GUEST_ABI cmd_dispatch(void* self, u32, u32, u32) { ++((d3d12_cmd_list*)self)->dispatches; }
 void TRT_GUEST_ABI cmd_barrier(void* self, u32 n, const void*) { ((d3d12_cmd_list*)self)->barriers += n; }
 void TRT_GUEST_ABI cmd_clear_rtv(void* self, u64, const void*, u32, const void*) { ++((d3d12_cmd_list*)self)->clears; }
@@ -2537,7 +2547,7 @@ void TRT_GUEST_ABI queue_exec_lists(void* self, u32 count, void* const* lists) {
       std::lock_guard<std::mutex> lk2(q->mu);
       for (const auto& sub : q->submissions) {
         for (const auto& dr : sub.draws) {
-          draws.push_back({sub.topology, dr.verts, dr.insts, dr.sv, dr.siv});
+          draws.push_back({sub.topology, dr.verts, dr.insts, dr.sv, dr.siv, dr.is_indexed, dr.base_vertex});
         }
       }
     }

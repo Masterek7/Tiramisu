@@ -215,20 +215,115 @@ void TRT_GUEST_ABI bink_BinkRegisterFrameBuffers(void* bnk, void* fb) { (void)bn
 int TRT_GUEST_ABI bink_BinkSetSoundTrack(void* bnk, int track) { (void)bnk; (void)track; return 0; }
 int TRT_GUEST_ABI bink_BinkSetVideoOnOff(void* bnk, int onoff) { (void)bnk; (void)onoff; return 0; }
 int TRT_GUEST_ABI bink_BinkSetSoundOnOff(void* bnk, int onoff) { (void)bnk; (void)onoff; return 0; }
-void* TRT_GUEST_ABI bink_BinkAllocateFrameBuffers(void* bnk, void* fb) { (void)bnk; (void)fb; return nullptr; }
+void* TRT_GUEST_ABI bink_BinkAllocateFrameBuffers(void* bnk, void* fb) {
+  (void)fb;
+  if (auto* inst = as_bink(bnk)) {
+    const size_t sz = static_cast<size_t>(inst->hdr.Width ? inst->hdr.Width : 1920) *
+                      static_cast<size_t>(inst->hdr.Height ? inst->hdr.Height : 1080) * 4u;
+    return calloc(1, sz ? sz : 1024 * 1024);
+  }
+  return calloc(1, 1024 * 1024);
+}
 void TRT_GUEST_ABI bink_BinkFreeFrameBuffers(void* bnk) { (void)bnk; }
 int TRT_GUEST_ABI bink_BinkSetSoundSystem(void* open, void* param) { (void)open; (void)param; return 1; }
 void* TRT_GUEST_ABI bink_BinkOpenDirectSound(void* param) { (void)param; return nullptr; }
 void* TRT_GUEST_ABI bink_BinkOpenXAudio2(void* param) { (void)param; return nullptr; }
 int TRT_GUEST_ABI bink_BinkControlBackgroundIO(void* bnk, unsigned control) { (void)bnk; (void)control; return 0; }
 void TRT_GUEST_ABI bink_BinkSetFrameRate(unsigned rate, unsigned div) { (void)rate; (void)div; }
+
+struct BinkBufferInternal {
+  unsigned int Width;
+  unsigned int Height;
+  unsigned int WindowWidth;
+  unsigned int WindowHeight;
+  unsigned int SurfaceType;
+  unsigned int pad0;
+  void* Buffer;
+  int BufferPitch;
+  int ClientOffsetX;
+  int ClientOffsetY;
+  unsigned int Flags;
+  unsigned int type;
+  unsigned int pad1;
+  void* extra;
+
+  void* wnd;
+  void* allocated_buffer;
+  size_t buffer_size;
+  int locked;
+  unsigned int magic;
+};
+
+constexpr unsigned int k_bink_buf_magic = 0x424B4246u;  // 'BKBF'
+static std::mutex g_bink_buf_mu;
+static std::unordered_set<BinkBufferInternal*> g_bink_bufs_live;
+
 void* TRT_GUEST_ABI bink_BinkBufferOpen(void* wnd, unsigned w, unsigned h, unsigned flags) {
-  (void)wnd; (void)w; (void)h; (void)flags;
-  return nullptr;
+  auto* buf = static_cast<BinkBufferInternal*>(calloc(1, sizeof(BinkBufferInternal)));
+  if (!buf) return nullptr;
+  const unsigned rw = w ? w : 1920;
+  const unsigned rh = h ? h : 1080;
+  buf->Width = rw;
+  buf->Height = rh;
+  buf->WindowWidth = rw;
+  buf->WindowHeight = rh;
+  buf->SurfaceType = 3;  // BINKSURFACE32
+  buf->BufferPitch = static_cast<int>(rw * 4u);
+  buf->Flags = flags;
+  buf->buffer_size = static_cast<size_t>(buf->BufferPitch) * rh;
+  buf->allocated_buffer = calloc(1, buf->buffer_size);
+  buf->Buffer = buf->allocated_buffer;
+  buf->wnd = wnd;
+  buf->magic = k_bink_buf_magic;
+
+  {
+    std::lock_guard<std::mutex> lk(g_bink_buf_mu);
+    g_bink_bufs_live.insert(buf);
+  }
+  log_line("bink: BinkBufferOpen -> allocated frame buffer presentation surface");
+  return buf;
 }
-void TRT_GUEST_ABI bink_BinkBufferClose(void* buf) { (void)buf; }
-int TRT_GUEST_ABI bink_BinkBufferLock(void* buf) { (void)buf; return 0; }
-int TRT_GUEST_ABI bink_BinkBufferUnlock(void* buf) { (void)buf; return 0; }
+
+void TRT_GUEST_ABI bink_BinkBufferClose(void* buf_ptr) {
+  if (!buf_ptr) return;
+  BinkBufferInternal* buf = nullptr;
+  {
+    std::lock_guard<std::mutex> lk(g_bink_buf_mu);
+    auto* cand = static_cast<BinkBufferInternal*>(buf_ptr);
+    auto it = g_bink_bufs_live.find(cand);
+    if (it != g_bink_bufs_live.end()) {
+      buf = cand;
+      buf->magic = 0;
+      g_bink_bufs_live.erase(it);
+    }
+  }
+  if (buf) {
+    if (buf->allocated_buffer) free(buf->allocated_buffer);
+    free(buf);
+  }
+}
+
+int TRT_GUEST_ABI bink_BinkBufferLock(void* buf_ptr) {
+  if (!buf_ptr) return 0;
+  std::lock_guard<std::mutex> lk(g_bink_buf_mu);
+  auto* cand = static_cast<BinkBufferInternal*>(buf_ptr);
+  if (g_bink_bufs_live.find(cand) != g_bink_bufs_live.end() && cand->magic == k_bink_buf_magic) {
+    cand->locked = 1;
+    return 1;
+  }
+  return 0;
+}
+
+int TRT_GUEST_ABI bink_BinkBufferUnlock(void* buf_ptr) {
+  if (!buf_ptr) return 0;
+  std::lock_guard<std::mutex> lk(g_bink_buf_mu);
+  auto* cand = static_cast<BinkBufferInternal*>(buf_ptr);
+  if (g_bink_bufs_live.find(cand) != g_bink_bufs_live.end() && cand->magic == k_bink_buf_magic) {
+    cand->locked = 0;
+    return 1;
+  }
+  return 0;
+}
 
 }  // extern "C"
 

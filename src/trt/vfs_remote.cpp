@@ -392,25 +392,37 @@ bool http_fetch_range(const std::string& rel_exact, u64 offset, void* dst,
     prefix = g_prefix;
   }
   const std::string req_path = prefix + "/" + url_encode_path(rel_exact);
-  const u64 end = offset + (u64)want - 1;
 
-  for (int attempt = 0; attempt < 2; ++attempt) {
-    sock_t s = (attempt == 0) ? acquire_socket(host, port)
-                              : connect_new_socket(host, port);
-    if (s == k_invalid_sock) continue;
-    int status = 0;
-    size_t got = 0;
-    bool ka = false;
-    const bool ok = http_get_once(s, host, port, req_path, true, offset, end,
-                                  &status, dst, want, &got, nullptr, &ka);
-    if (ok && (status == 206 || status == 200)) {
-      release_socket(s, ka);
-      if (got_out) *got_out = got;
-      return true;
+  constexpr size_t k_chunk_size = 1024 * 1024;  // 1 MB chunks for heavy asset streaming
+  size_t total_got = 0;
+  while (total_got < want) {
+    const size_t chunk_want = std::min(want - total_got, k_chunk_size);
+    const u64 cur_off = offset + (u64)total_got;
+    const u64 cur_end = cur_off + (u64)chunk_want - 1;
+    char* cur_dst = reinterpret_cast<char*>(dst) + total_got;
+
+    bool chunk_ok = false;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+      sock_t s = (attempt == 0) ? acquire_socket(host, port)
+                                : connect_new_socket(host, port);
+      if (s == k_invalid_sock) continue;
+      int status = 0;
+      size_t got = 0;
+      bool ka = false;
+      const bool ok = http_get_once(s, host, port, req_path, true, cur_off, cur_end,
+                                    &status, cur_dst, chunk_want, &got, nullptr, &ka);
+      if (ok && (status == 206 || status == 200) && got > 0) {
+        release_socket(s, ka);
+        total_got += got;
+        chunk_ok = true;
+        break;
+      }
+      release_socket(s, false);
     }
-    release_socket(s, false);
+    if (!chunk_ok) break;
   }
-  return false;
+  if (got_out) *got_out = total_got;
+  return total_got > 0;
 }
 
 // Normalize a guest UTF-16 path to a lowercase relative path under Z: (with '/').
