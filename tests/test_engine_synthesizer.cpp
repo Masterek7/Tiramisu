@@ -9,6 +9,7 @@
 #include "../src/trt/pe.h"
 #include "../src/trt/images.h"
 #include "../src/trt/bridge_sys_extras.h"
+#include "../src/trt/input.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +34,9 @@
 extern "C" {
 void* TRT_STDCALL trt_GetProcAddress(void* handle, const char* name);
 u32 TRT_STDCALL trt_GetLastError();
+u32 TRT_STDCALL trt_MsgWaitForMultipleObjects(u32 count, const u64* handles, int wait_all, u32 ms, u32 mask);
+u32 TRT_STDCALL trt_MsgWaitForMultipleObjectsEx(u32 count, const u64* handles, u32 ms, u32 mask, u32 flags);
+void* TRT_STDCALL trt_CreateWindowExW(u32 exstyle, const wchar_t* cls, const wchar_t* title, u32 style, int x, int y, int w, int h, void* parent, void* menu, void* inst, void* param);
 }
 
 namespace {
@@ -1242,6 +1246,46 @@ int main() {
     CHECK(has_arg(prof_rv.cmdline_args, "-windowed") && has_arg(prof_rv.cmdline_args, "-NoVerifyGC") &&
           has_arg(prof_rv.cmdline_args, "-dx11"),
           "RV There Yet? receives Unreal arguments");
+  }
+
+  // == 21. Advanced Desktop Message Loops & Subsystem Lowering ==
+  {
+    printf("\n== 21. Advanced Desktop Message Loops & Subsystem Lowering ==\n");
+
+    // Clear any messages
+    trt_msg m{};
+    while (trt_msg_peek(&m, true)) {}
+
+    // 1. MsgWaitForMultipleObjects timeout on empty queue
+    u32 r_timeout = trt_MsgWaitForMultipleObjects(0, nullptr, 0, 0, 0);
+    CHECK(r_timeout == 0x102u, "MsgWaitForMultipleObjects returns WAIT_TIMEOUT on empty queue with timeout=0");
+
+    // 2. Post message and verify immediate wake-up
+    CHECK(trt_msg_post(0x0400, 123, 456), "post test message");
+    CHECK(trt_msg_pending(), "queue reports pending message");
+
+    u32 r_msg = trt_MsgWaitForMultipleObjects(0, nullptr, 0, 0, 0);
+    CHECK(r_msg == 0, "MsgWaitForMultipleObjects(count=0) returns 0 (WAIT_OBJECT_0) when message is pending");
+
+    u64 dummy[2] = {0, 0};
+    u32 r_msg_handles = trt_MsgWaitForMultipleObjects(2, dummy, 0, 0, 0);
+    CHECK(r_msg_handles == 2, "MsgWaitForMultipleObjects(count=2) returns 2 (WAIT_OBJECT_0 + count)");
+
+    u32 r_msg_ex = trt_MsgWaitForMultipleObjectsEx(2, dummy, 0, 0, 0);
+    CHECK(r_msg_ex == 2, "MsgWaitForMultipleObjectsEx(count=2) returns 2 (WAIT_OBJECT_0 + count)");
+
+    // Drain test message
+    CHECK(trt_msg_peek(&m, true), "peek/drain message from queue");
+    CHECK(m.message == 0x0400, "drained message matches posted opcode");
+
+    // 3. HWND_MESSAGE offscreen message-only window creation
+    void* msg_wnd = trt_CreateWindowExW(0, L"STATIC", L"MsgOnlyWnd", 0, 0, 0, 0, 0,
+                                       (void*)(uintptr_t)-3, nullptr, nullptr, nullptr);
+    CHECK(msg_wnd != nullptr, "CreateWindowExW succeeds for HWND_MESSAGE parent");
+
+    // 4. dxil_lower.py modified MD5 hash check
+    int py_rc = system("python3 tools/dxil_lower.py --test-hash >/dev/null 2>&1");
+    CHECK(py_rc == 0, "tools/dxil_lower.py modified MD5 container validator hash executes cleanly");
   }
 
   printf("ALL ENGINE SYNTHESIZER CHECKS PASSED CLEANLY.\n");

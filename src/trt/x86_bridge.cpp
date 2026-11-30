@@ -372,7 +372,8 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         {"user32","DispatchMessageA",1},{"user32","DispatchMessageW",1},
         {"user32","DefWindowProcA",4},{"user32","DefWindowProcW",4},
         {"user32","PostQuitMessage",1},{"user32","PostMessageA",4},
-        {"user32","PostMessageW",4},{"user32","SendMessageA",4},
+        {"user32","PostMessageW",4},{"user32","MsgWaitForMultipleObjects",5},
+        {"user32","MsgWaitForMultipleObjectsEx",5},{"user32","SendMessageA",4},
         {"user32","SendMessageW",4},{"user32","LoadIconA",2},
         {"user32","LoadIconW",2},{"user32","LoadCursorA",2},
         {"user32","LoadCursorW",2},{"user32","GetDC",1},
@@ -1475,6 +1476,8 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         if (strcmp(symbol, "DefWindowProcA") == 0) return 4;
         if (strcmp(symbol, "DefWindowProcW") == 0) return 4;
         if (strcmp(symbol, "PostQuitMessage") == 0) return 1;
+        if (strcmp(symbol, "MsgWaitForMultipleObjects") == 0) return 5;
+        if (strcmp(symbol, "MsgWaitForMultipleObjectsEx") == 0) return 5;
         if (strcmp(symbol, "LoadIconA") == 0) return 2;
         if (strcmp(symbol, "LoadIconW") == 0) return 2;
         if (strcmp(symbol, "LoadCursorA") == 0) return 2;

@@ -60,6 +60,7 @@ extern "C" u32 trt_vk_to_char_ex(u32 vk, const u8* ks);
 extern "C" i16 trt_char_to_vk_scan(u16 ch);
 extern "C" u32 TRT_STDCALL trt_WaitForMultipleObjects(u32 count,
     const u64* handles, int wait_all, u32 ms);
+extern "C" void TRT_STDCALL trt_Sleep(u32 ms);
 
 // Per-window GWL_* / GWLP_* slot storage indexed directly by (k_slot_base + idx)
 // so GWLP_USERDATA (-21), GWL_EXSTYLE (-20), GWL_STYLE (-16), GWLP_ID (-12),
@@ -1152,11 +1153,40 @@ int TRT_STDCALL trt_ReplyMessage(i64 lResult) { (void)lResult; return 0; }
 u32 TRT_STDCALL trt_MsgWaitForMultipleObjects(u32 count, const u64* handles,
                                               int wait_all, u32 ms, u32 mask) {
   (void)mask;
-  return trt_WaitForMultipleObjects(count, handles, wait_all, ms);
+  if (trt_msg_pending()) return count; // WAIT_OBJECT_0 + count
+  if (count == 0) {
+    if (ms == 0) return 0x102u; // WAIT_TIMEOUT
+    const u32 slice = 2;
+    u32 elapsed = 0;
+    while (ms == 0xFFFFFFFFu || elapsed < ms) {
+      trt_Sleep(slice);
+      elapsed += slice;
+      if (trt_msg_pending()) return 0;
+    }
+    return 0x102u; // WAIT_TIMEOUT
+  }
+  const u32 r = trt_WaitForMultipleObjects(count, handles, wait_all, ms);
+  if (r == 0x102u && trt_msg_pending()) return count;
+  return r;
 }
 u32 TRT_STDCALL trt_MsgWaitForMultipleObjectsEx(u32 count, const u64* handles,
                                                 u32 ms, u32 mask, u32 flags) {
-  return trt_WaitForMultipleObjects(count, handles, (flags & 1) ? 1 : 0, ms);
+  (void)mask;
+  if (trt_msg_pending()) return count; // WAIT_OBJECT_0 + count
+  if (count == 0) {
+    if (ms == 0) return 0x102u; // WAIT_TIMEOUT
+    const u32 slice = 2;
+    u32 elapsed = 0;
+    while (ms == 0xFFFFFFFFu || elapsed < ms) {
+      trt_Sleep(slice);
+      elapsed += slice;
+      if (trt_msg_pending()) return 0;
+    }
+    return 0x102u; // WAIT_TIMEOUT
+  }
+  const u32 r = trt_WaitForMultipleObjects(count, handles, (flags & 1) ? 1 : 0, ms);
+  if (r == 0x102u && trt_msg_pending()) return count;
+  return r;
 }
 
 // ---- Caret & Double-click ----
