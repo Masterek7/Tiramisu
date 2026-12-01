@@ -83,11 +83,11 @@
 | UnityEngine.WindModule.dll | 1 | 0 | 0 | 1 | 0 | 0 | 0.0% |
 | mono.dll | 284 | 284 | 0 | 0 | 0 | 0 | 100.0% |
 | MonoPosixHelper.dll | 66 | 66 | 0 | 0 | 0 | 0 | 100.0% |
-| CSteamworks.dll | 95 | 74 | 0 | 21 | 0 | 0 | 77.9% |
+| CSteamworks.dll | 95 | 92 | 0 | 3 | 0 | 0 | 96.8% |
 | steam_api64.dll | 9 | 9 | 0 | 0 | 0 | 0 | 100.0% |
 | Cuphead.exe | 67 | 67 | 0 | 0 | 0 | 0 | 100.0% |
 | steam_api64.dll | 9 | 9 | 0 | 0 | 0 | 0 | 100.0% |
-| UnityPlayer.dll | 495 | 491 | 0 | 4 | 0 | 9 | 99.2% |
+| UnityPlayer.dll | 495 | 493 | 0 | 2 | 0 | 9 | 99.6% |
 | baselib.dll | 129 | 129 | 0 | 0 | 0 | 0 | 100.0% |
 | dstoragecore.dll | 169 | 169 | 0 | 0 | 0 | 8 | 100.0% |
 | dstorage.dll | 85 | 85 | 0 | 0 | 0 | 0 | 100.0% |
@@ -125,7 +125,7 @@
 | fmod_event_net64.dll | 272 | 272 | 0 | 0 | 0 | 0 | 100.0% |
 | fmodex64.dll | 165 | 165 | 0 | 0 | 0 | 0 | 100.0% |
 | oo2core_6_win64.dll | 66 | 66 | 0 | 0 | 0 | 0 | 100.0% |
-| sekiro.exe | 534 | 509 | 0 | 25 | 0 | 0 | 95.3% |
+| sekiro.exe | 534 | 531 | 0 | 3 | 0 | 0 | 99.4% |
 | steam_api64.dll | 9 | 9 | 0 | 0 | 0 | 0 | 100.0% |
 
 ## Totals
@@ -209,11 +209,11 @@ COVERAGE UnityEngine.WebModule.dll: imports=1 real=0 recorded=0 named-silent=1 u
 COVERAGE UnityEngine.WindModule.dll: imports=1 real=0 recorded=0 named-silent=1 unresolved=0 delay=0
 COVERAGE mono.dll: imports=284 real=284 recorded=0 named-silent=0 unresolved=0 delay=0
 COVERAGE MonoPosixHelper.dll: imports=66 real=66 recorded=0 named-silent=0 unresolved=0 delay=0
-COVERAGE CSteamworks.dll: imports=95 real=74 recorded=0 named-silent=21 unresolved=0 delay=0
+COVERAGE CSteamworks.dll: imports=95 real=92 recorded=0 named-silent=3 unresolved=0 delay=0
 COVERAGE steam_api64.dll: imports=9 real=9 recorded=0 named-silent=0 unresolved=0 delay=0
 COVERAGE Cuphead.exe: imports=67 real=67 recorded=0 named-silent=0 unresolved=0 delay=0
 COVERAGE steam_api64.dll: imports=9 real=9 recorded=0 named-silent=0 unresolved=0 delay=0
-COVERAGE UnityPlayer.dll: imports=495 real=491 recorded=0 named-silent=4 unresolved=0 delay=9
+COVERAGE UnityPlayer.dll: imports=495 real=493 recorded=0 named-silent=2 unresolved=0 delay=9
 COVERAGE baselib.dll: imports=129 real=129 recorded=0 named-silent=0 unresolved=0 delay=0
 COVERAGE dstoragecore.dll: imports=169 real=169 recorded=0 named-silent=0 unresolved=0 delay=8
 COVERAGE dstorage.dll: imports=85 real=85 recorded=0 named-silent=0 unresolved=0 delay=0
@@ -251,7 +251,7 @@ COVERAGE fmod_event64.dll: imports=221 real=221 recorded=0 named-silent=0 unreso
 COVERAGE fmod_event_net64.dll: imports=272 real=272 recorded=0 named-silent=0 unresolved=0 delay=0
 COVERAGE fmodex64.dll: imports=165 real=165 recorded=0 named-silent=0 unresolved=0 delay=0
 COVERAGE oo2core_6_win64.dll: imports=66 real=66 recorded=0 named-silent=0 unresolved=0 delay=0
-COVERAGE sekiro.exe: imports=534 real=509 recorded=0 named-silent=25 unresolved=0 delay=0
+COVERAGE sekiro.exe: imports=534 real=531 recorded=0 named-silent=3 unresolved=0 delay=0
 COVERAGE steam_api64.dll: imports=9 real=9 recorded=0 named-silent=0 unresolved=0 delay=0
 ```
 

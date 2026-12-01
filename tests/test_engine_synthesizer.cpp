@@ -589,16 +589,21 @@ int main() {
     CHECK(trt_module_route("aksoundengine.dll") == TRT_ROUTE_BUILTIN,
           "known Wwise module stays on the real bridge, never downgraded to STUB");
 
-    // A BUILTIN route is not the same as a real implementation. These three
-    // bridges return success but decode nothing; the coverage report must say
-    // NAMED_SILENT or a title can read as fully supported while silent.
+    // A BUILTIN route is not the same as a real implementation. A bridge that
+    // decodes nothing must say NAMED_SILENT or a title can read as fully
+    // supported while silent — but the calls that DO hold real state (Bink's
+    // container parse, Miles' decoded sample buffers) must read REAL, or the
+    // classification hides work that exists.
     int impl_cls = -1;
     CHECK(trt_symbol_class("aksoundengine.dll", "AK_SoundEngine_Init", &impl_cls) == 1 &&
               impl_cls == TRT_IMPL_NAMED_SILENT,
           "Wwise bridge is classified NAMED_SILENT, not REAL");
     CHECK(trt_symbol_class("bink2w64.dll", "BinkOpen", &impl_cls) == 1 &&
+              impl_cls == TRT_IMPL_REAL,
+          "BinkOpen is REAL: it opens the .bik and parses its header");
+    CHECK(trt_symbol_class("bink2w64.dll", "BinkCopyToBuffer", &impl_cls) == 1 &&
               impl_cls == TRT_IMPL_NAMED_SILENT,
-          "Bink fallback is classified NAMED_SILENT, not REAL");
+          "BinkCopyToBuffer stays NAMED_SILENT: no frame decodes");
     CHECK(trt_symbol_class("mss32.dll", "AIL_startup", &impl_cls) == 1 &&
               impl_cls == TRT_IMPL_NAMED_SILENT,
           "Miles fallback is classified NAMED_SILENT, not REAL");

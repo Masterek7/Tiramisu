@@ -2,6 +2,73 @@
 
 Entries are appended as work lands; every claim points at a gate or a file.
 
+## 2026-12-01 — server role, file-backed MF streams, Bink container parse
+
+- **`src/trt/bridge_steam.cpp` + `.h`:** `SteamGameServer_*` is a real second
+  Steam role, not an alias of the client. `gameserver_state` keeps the AppID,
+  the bound IP and the three ports, `EServerMode`, the version string, the
+  anonymous game-server CSteamID (`0x0140...` = universe 1 / AnonGameServer,
+  AppID in the low 32 bits) and the VAC-secure flag (mode 3). `Init`/`InitSafe`
+  parse those arguments, `Shutdown` clears them, `GetSteamID`/`BSecure`/
+  `GetHSteamPipe`/`GetHSteamUser`/`RunCallbacks` answer from that state, and the
+  server role gets its own pipe/user (2/2) instead of echoing the client's 1.
+  `g_pSteamClientGameServer` is now null until the server role initialises and
+  null again after Shutdown, as the SDK's global is. The client side of the
+  same surface is state-derived too: `GetHSteamUser`/`GetHSteamPipe` return the
+  live handles, `IsSteamRunning` reads the initialised flag,
+  `GetSteamInstallPath` returns the Steam root the user's own
+  `libraryfolders.vdf` scan found (or `TIRAMISU_STEAM_PATH`) as a `Z:` guest
+  path instead of a canned `C:\Program Files (x86)\Steam`, `SetMiniDumpComment`
+  keeps the text, `Steam_RegisterInterfaceFuncs` keeps the module handle, and
+  `SetBreakpadAppID` feeds the AppID the SDK reports.
+  **Evidence:** `tests/test_mf_steam_impl.cpp` drives Init(auth+secure) ->
+  CSteamID type/AppID bits -> BSecure 1 -> server handles -> published
+  `g_pSteamClientGameServer`, then Shutdown -> all cleared, then
+  NoAuthentication -> BSecure 0.
+- **`src/trt/bridge_mf.cpp`:** `MFCreateFile` had FIVE parameters; mfapi.h has
+  six (`url, attributes, out`), so the caller's attributes pointer was written
+  as if it were the out pointer and the real out slot was never filled. The
+  signature now matches, and the stream is no longer an empty shell:
+  `mf_bytestream_obj` holds the host `FILE*`, its length, its capability mask
+  and the last read/write count, and `Read`/`BeginRead`/`EndRead`/
+  `Write`/`EndWrite`/`Seek`/`GetLength`/`SetCurrentPosition`/`IsEndOfStream`/
+  `Flush`/`Close`/`GetCapabilities` answer from the file. The source resolver's
+  `CreateObjectFromURL` opens the same file for a bytestream result and returns
+  `HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)` for a missing one instead of an
+  empty stream that reads zero bytes forever. `MFCreateFile` and
+  `MFCreateSourceResolver` are classified REAL; the two source readers stay
+  named-silent because they still cannot decode a frame.
+  **Evidence:** `tests/test_mf_steam_impl.cpp` writes a 15-byte file, opens it
+  through `MFCreateFile`, asserts `GetLength` = 15, `Read` returns the real
+  first eight bytes, the position advances, `IsEndOfStream` flips after seeking
+  to the length, and a missing path fails with a null out.
+- **`src/trt/bridge_bink.cpp` + `.h`:** the Bink fallback opened nothing. It
+  now opens the `.bik` the title names through the VFS, parses the 44-byte Bink 1
+  header (file size, frame count, largest frame, width, height, fps
+  numerator/denominator, audio tracks) into the guest-visible `BINK` fields, and
+  records the Bink 2 (`KB2`) container type without inventing geometry. The
+  per-handle audio/IO surface is real state: selected track, 16 track
+  volumes/pans, 8 speaker levels, mix-bin counts, sound/video on-off, background
+  IO, IO size, the registered frame-buffer set, the allocated buffer set (freed
+  on `BinkFreeFrameBuffers`/`BinkClose`, honouring `BinkSetMemory` allocators),
+  the sound-system objects returned by `BinkOpenDirectSound`/`BinkOpenXAudio2`,
+  the async thread count and the pending async frame. `BinkShouldSkip` reads the
+  pause state instead of always answering 1. 22 of the 25 Bink gaps are REAL;
+  `BinkWait`, `BinkGetRealtime` and `BinkGetFrameBuffersInfo` stay named-silent
+  (frame pacing and two undocumented-to-us struct layouts).
+  **Evidence:** `tests/test_middleware_bridges.cpp` writes a real 1280x720 /
+  120-frame / 30000:1001 .bik and asserts the parsed fields, then walks the
+  pause/skip pair, the track+volume round trip, buffer allocation and release,
+  background IO, the async frame and the async thread count through
+  `trt_bink_snapshot_state`.
+- **Measured result:** `tools/support-matrix.sh` regenerated both docs — the gap
+  worklist went 52 -> 10 distinct symbols and the corpus totals moved from
+  `real=11693 named-silent=112` to `imports=11805 real=11735 recorded=0
+  named-silent=70 unresolved=0`.
+- **Gate:** `tools/build-test.sh` -> exit 0, 69 suites `RESULT: ALL PASS`
+  (`/tmp/tiramisu-gate7.log`); `test_mf_steam_impl` 107 checks pass,
+  `test_middleware_bridges` ALL PASS.
+
 ## 2026-12-01 — Miles sample surface, real MF stride, worklist that tells the truth
 
 - **`src/trt/bridge_miles.cpp`:** the sample-buffer surface is per-handle state

@@ -12,56 +12,14 @@ most valuable API in the corpus.
 | # | symbol | class | titles needing it |
 |---:|---|---|---:|
 | 1 | `mscoree.dll!_CorDllMain` | named-silent | 61 |
-| 2 | `MFPlat.DLL!MFCreateFile` | named-silent | 1 |
-| 3 | `MFPlat.DLL!MFCreateSourceResolver` | named-silent | 1 |
-| 4 | `MFReadWrite.dll!MFCreateSourceReaderFromMediaSource` | named-silent | 1 |
-| 5 | `MFReadWrite.dll!MFCreateSourceReaderFromURL` | named-silent | 1 |
-| 6 | `bink2w64.dll!BinkAllocateFrameBuffers` | named-silent | 1 |
-| 7 | `bink2w64.dll!BinkClose` | named-silent | 1 |
-| 8 | `bink2w64.dll!BinkControlBackgroundIO` | named-silent | 1 |
-| 9 | `bink2w64.dll!BinkDoFrameAsyncMulti` | named-silent | 1 |
-| 10 | `bink2w64.dll!BinkDoFrameAsyncWait` | named-silent | 1 |
-| 11 | `bink2w64.dll!BinkGetFrameBuffersInfo` | named-silent | 1 |
-| 12 | `bink2w64.dll!BinkGetRealtime` | named-silent | 1 |
-| 13 | `bink2w64.dll!BinkGoto` | named-silent | 1 |
-| 14 | `bink2w64.dll!BinkNextFrame` | named-silent | 1 |
-| 15 | `bink2w64.dll!BinkOpen` | named-silent | 1 |
-| 16 | `bink2w64.dll!BinkOpenDirectSound` | named-silent | 1 |
-| 17 | `bink2w64.dll!BinkOpenXAudio2` | named-silent | 1 |
-| 18 | `bink2w64.dll!BinkPause` | named-silent | 1 |
-| 19 | `bink2w64.dll!BinkRegisterFrameBuffers` | named-silent | 1 |
-| 20 | `bink2w64.dll!BinkRequestStopAsyncThread` | named-silent | 1 |
-| 21 | `bink2w64.dll!BinkSetIOSize` | named-silent | 1 |
-| 22 | `bink2w64.dll!BinkSetMemory` | named-silent | 1 |
-| 23 | `bink2w64.dll!BinkSetSoundSystem` | named-silent | 1 |
-| 24 | `bink2w64.dll!BinkSetSoundTrack` | named-silent | 1 |
-| 25 | `bink2w64.dll!BinkSetSpeakerVolumes` | named-silent | 1 |
-| 26 | `bink2w64.dll!BinkSetVolume` | named-silent | 1 |
-| 27 | `bink2w64.dll!BinkShouldSkip` | named-silent | 1 |
-| 28 | `bink2w64.dll!BinkStartAsyncThread` | named-silent | 1 |
-| 29 | `bink2w64.dll!BinkWait` | named-silent | 1 |
-| 30 | `bink2w64.dll!BinkWaitStopAsyncThread` | named-silent | 1 |
-| 31 | `mss32.dll!_AIL_digital_latency@4` | named-silent | 1 |
-| 32 | `steam_api64.dll!SteamAPI_GetHSteamPipe` | named-silent | 1 |
-| 33 | `steam_api64.dll!SteamAPI_GetHSteamUser` | named-silent | 1 |
-| 34 | `steam_api64.dll!SteamAPI_GetSteamInstallPath` | named-silent | 1 |
-| 35 | `steam_api64.dll!SteamAPI_InitSafe` | named-silent | 1 |
-| 36 | `steam_api64.dll!SteamAPI_IsSteamRunning` | named-silent | 1 |
-| 37 | `steam_api64.dll!SteamAPI_SetBreakpadAppID` | named-silent | 1 |
-| 38 | `steam_api64.dll!SteamAPI_SetMiniDumpComment` | named-silent | 1 |
-| 39 | `steam_api64.dll!SteamAPI_SetTryCatchCallbacks` | named-silent | 1 |
-| 40 | `steam_api64.dll!SteamAPI_UseBreakpadCrashHandler` | named-silent | 1 |
-| 41 | `steam_api64.dll!SteamAPI_WriteMiniDump` | named-silent | 1 |
-| 42 | `steam_api64.dll!SteamGameServer_BSecure` | named-silent | 1 |
-| 43 | `steam_api64.dll!SteamGameServer_GetHSteamPipe` | named-silent | 1 |
-| 44 | `steam_api64.dll!SteamGameServer_GetHSteamUser` | named-silent | 1 |
-| 45 | `steam_api64.dll!SteamGameServer_GetSteamID` | named-silent | 1 |
-| 46 | `steam_api64.dll!SteamGameServer_InitSafe` | named-silent | 1 |
-| 47 | `steam_api64.dll!SteamGameServer_RunCallbacks` | named-silent | 1 |
-| 48 | `steam_api64.dll!SteamGameServer_Shutdown` | named-silent | 1 |
-| 49 | `steam_api64.dll!Steam_GetHSteamUserCurrent` | named-silent | 1 |
-| 50 | `steam_api64.dll!Steam_RegisterInterfaceFuncs` | named-silent | 1 |
-| 51 | `steam_api64.dll!Steam_RunCallbacks` | named-silent | 1 |
-| 52 | `steam_api64.dll!g_pSteamClientGameServer` | named-silent | 1 |
+| 2 | `MFReadWrite.dll!MFCreateSourceReaderFromMediaSource` | named-silent | 1 |
+| 3 | `MFReadWrite.dll!MFCreateSourceReaderFromURL` | named-silent | 1 |
+| 4 | `bink2w64.dll!BinkGetFrameBuffersInfo` | named-silent | 1 |
+| 5 | `bink2w64.dll!BinkGetRealtime` | named-silent | 1 |
+| 6 | `bink2w64.dll!BinkWait` | named-silent | 1 |
+| 7 | `mss32.dll!_AIL_digital_latency@4` | named-silent | 1 |
+| 8 | `steam_api64.dll!SteamAPI_SetTryCatchCallbacks` | named-silent | 1 |
+| 9 | `steam_api64.dll!SteamAPI_UseBreakpadCrashHandler` | named-silent | 1 |
+| 10 | `steam_api64.dll!SteamAPI_WriteMiniDump` | named-silent | 1 |
 
-Total: 52 distinct gap symbol(s).
+Total: 10 distinct gap symbol(s).

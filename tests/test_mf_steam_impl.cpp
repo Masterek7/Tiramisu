@@ -305,7 +305,7 @@ void test_mfplat() {
 
   // ---- IMFSourceResolver & IMFByteStream ----------------------------------
   using create_resolver_fn = int(TRT_GUEST_ABI*)(void**);
-  using create_file_fn = int(TRT_GUEST_ABI*)(u32, u32, u32, const u16*, void**);
+  using create_file_fn = int(TRT_GUEST_ABI*)(u32, u32, u32, const u16*, void*, void**);
   auto p_res = (create_resolver_fn)resolve("mfplat.dll", "MFCreateSourceResolver");
   auto p_file = (create_file_fn)resolve("mfplat.dll", "MFCreateFile");
   CHECK(p_res && p_file, "mfplat resolves MFCreateSourceResolver and MFCreateFile");
@@ -324,8 +324,61 @@ void test_mfplat() {
   }
   if (p_file) {
     void* bs = nullptr;
-    CHECK(p_file(0, 0, 0, nullptr, &bs) == 0 && bs != nullptr, "MFCreateFile -> byte stream");
+    // MFCreateFile takes SIX arguments: url, attributes, out. A five-argument
+    // bridge would write the object into the caller's attributes slot.
+    CHECK(p_file(1, 0, 0, nullptr, nullptr, &bs) == 0 && bs != nullptr,
+          "MFCreateFile(access, open, flags, url, attributes, out) -> byte stream");
     if (bs) slot<release_fn>(bs, k_release)(bs);
+
+    // A real file: the stream reports its length and hands back its bytes.
+    const char* probe = "/tmp/trt_mf_probe.bin";
+    FILE* pf = fopen(probe, "wb");
+    const char payload[] = "sixteen bytes!!!";
+    if (pf) {
+      fwrite(payload, 1, sizeof(payload) - 1, pf);
+      fclose(pf);
+    }
+    u16 wurl[512] = {};
+    for (size_t i = 0; i < sizeof(wurl) / sizeof(wurl[0]) - 1 && probe[i]; ++i)
+      wurl[i] = (u16)(unsigned char)probe[i];
+    void* fbs = nullptr;
+    CHECK(pf && p_file(1, 0, 0, wurl, nullptr, &fbs) == 0 && fbs != nullptr,
+          "MFCreateFile opens the file the URL names");
+    if (fbs) {
+      using get_len_fn = int(TRT_GUEST_ABI*)(void*, u64*);
+      using get_pos_fn = int(TRT_GUEST_ABI*)(void*, u64*);
+      using read_fn = int(TRT_GUEST_ABI*)(void*, u8*, u32, u32*);
+      using set_pos_fn = int(TRT_GUEST_ABI*)(void*, u64);
+      using eos_fn = int(TRT_GUEST_ABI*)(void*, int*);
+      const void** vt = *(const void***)fbs;
+      u64 len = 0;
+      CHECK(vt && ((get_len_fn)vt[4])(fbs, &len) == 0 && len == sizeof(payload) - 1,
+            "IMFByteStream::GetLength -> the file's real length");
+      u8 first[8] = {};
+      u32 got = 0;
+      CHECK(vt && ((read_fn)vt[9])(fbs, first, 8, &got) == 0 && got == 8 &&
+                memcmp(first, "sixteen ", 8) == 0,
+            "IMFByteStream::Read -> the first eight real bytes");
+      u64 pos = 0;
+      CHECK(vt && ((get_pos_fn)vt[6])(fbs, &pos) == 0 && pos == 8,
+            "the read advanced the stream position to 8");
+      int eos = -1;
+      CHECK(vt && ((eos_fn)vt[8])(fbs, &eos) == 0 && eos == 0,
+            "IsEndOfStream is false mid-file");
+      CHECK(vt && ((set_pos_fn)vt[7])(fbs, len) == 0 &&
+                ((eos_fn)vt[8])(fbs, &eos) == 0 && eos == 1,
+            "seeking to the length makes IsEndOfStream true");
+      slot<release_fn>(fbs, k_release)(fbs);
+    }
+    // A missing file is a named failure, not an empty stream that reads 0 bytes.
+    u16 missing[512] = {};
+    const char* nope = "/tmp/trt_mf_missing_file.bin";
+    for (size_t i = 0; i < sizeof(missing) / sizeof(missing[0]) - 1 && nope[i]; ++i)
+      missing[i] = (u16)(unsigned char)nope[i];
+    void* none = nullptr;
+    CHECK(p_file(1, 0, 0, missing, nullptr, &none) != 0 && none == nullptr,
+          "MFCreateFile on a missing file returns a failure and a null stream");
+    remove(probe);
   }
 }
 
@@ -456,11 +509,54 @@ void test_steam() {
   CHECK(client != nullptr && p_client_v020 && p_client_v020() == client,
         "SteamClient() is the same object the v020 accessor returns");
   auto p_gs_client = (void**)resolve("steam_api64.dll", "g_pSteamClientGameServer");
-  CHECK(p_gs_client != nullptr && *p_gs_client == client,
-        "g_pSteamClientGameServer points to the SteamClient interface object");
+  CHECK(p_gs_client != nullptr && *p_gs_client == nullptr,
+        "g_pSteamClientGameServer is null until the game-server role initialises");
   auto p_gs_client_fn = (iface_fn)resolve("steam_api64.dll", "SteamGameServerClient");
   CHECK(p_gs_client_fn != nullptr && p_gs_client_fn() == client,
         "SteamGameServerClient() returns the SteamClient interface object");
+
+  // ---- the dedicated-server role: own handles, CSteamID and VAC flag ------
+  {
+    using gs_init_fn = int(TRT_GUEST_ABI*)(u32, u16, u16, u16, int, const char*);
+    using gs_id_fn = u64(TRT_GUEST_ABI*)(void);
+    using gs_int_fn = int(TRT_GUEST_ABI*)(void);
+    using gs_void_fn = void(TRT_GUEST_ABI*)(void);
+    auto p_gs_init = (gs_init_fn)resolve("steam_api64.dll", "SteamGameServer_InitSafe");
+    auto p_gs_init2 = (gs_init_fn)resolve("steam_api64.dll", "SteamGameServer_Init");
+    auto p_gs_shutdown = (gs_void_fn)resolve("steam_api64.dll", "SteamGameServer_Shutdown");
+    auto p_gs_id = (gs_id_fn)resolve("steam_api64.dll", "SteamGameServer_GetSteamID");
+    auto p_gs_secure = (gs_int_fn)resolve("steam_api64.dll", "SteamGameServer_BSecure");
+    auto p_gs_pipe = (gs_int_fn)resolve("steam_api64.dll", "SteamGameServer_GetHSteamPipe");
+    auto p_gs_user = (gs_int_fn)resolve("steam_api64.dll", "SteamGameServer_GetHSteamUser");
+    auto p_gs_run = (gs_int_fn)resolve("steam_api64.dll", "SteamGameServer_RunCallbacks");
+    CHECK(p_gs_init && p_gs_init2 && p_gs_shutdown && p_gs_id && p_gs_secure &&
+              p_gs_pipe && p_gs_user && p_gs_run,
+          "steam_api64 resolves the whole SteamGameServer_* role");
+    CHECK(p_gs_id && p_gs_id() == 0 && p_gs_secure && p_gs_secure() == 0,
+          "before Init the server has no CSteamID and is not VAC-secure");
+    CHECK(p_gs_init && p_gs_init(0, 27015, 27015, 27016, 3, "1.0.0.0") == 1,
+          "SteamGameServer_InitSafe(auth+secure) -> 1");
+    const u64 gsid = p_gs_id ? p_gs_id() : 0;
+    CHECK((gsid & 0xFFFF000000000000ull) == 0x0140000000000000ull,
+          "the server CSteamID has universe 1 / type AnonGameServer");
+    CHECK((gsid & 0xFFFFFFFFull) == 480u,
+          "the server CSteamID carries the AppID the title declared");
+    CHECK(p_gs_secure && p_gs_secure() == 1,
+          "eServerMode AuthenticationAndSecure reports BSecure -> 1");
+    CHECK(p_gs_pipe && p_gs_pipe() == 2 && p_gs_user && p_gs_user() == 2,
+          "the server role has its own pipe/user handles, not the client's 1");
+    CHECK(p_gs_client && *p_gs_client == client,
+          "g_pSteamClientGameServer publishes the client object once the server role is up");
+    CHECK(p_gs_run && p_gs_run() == 0, "SteamGameServer_RunCallbacks pumps the table");
+    if (p_gs_shutdown) p_gs_shutdown();
+    CHECK(p_gs_id && p_gs_id() == 0 && p_gs_secure && p_gs_secure() == 0 &&
+              p_gs_client && *p_gs_client == nullptr,
+          "Shutdown clears the CSteamID, the VAC flag and the published pointer");
+    CHECK(p_gs_init2 && p_gs_init2(0, 27015, 27015, 27016, 1, "1.0.0.0") == 1 &&
+              p_gs_secure && p_gs_secure() == 0,
+          "NoAuthentication mode reports BSecure -> 0");
+    if (p_gs_shutdown) p_gs_shutdown();
+  }
 
   if (p_shutdown) p_shutdown();
   CHECK(p_init && p_init() == 1, "SteamAPI_Init after Shutdown -> 1 (re-init works)");
@@ -542,6 +638,8 @@ void test_classification() {
       {"mfplat.dll", "MFGetStrideForBitmapInfoHeader"},
       {"mfplat.dll", "MFCreateAttributes"},
       {"mfplat.dll", "MFCreateAsyncResult"},
+      {"mfplat.dll", "MFCreateFile"},
+      {"mfplat.dll", "MFCreateSourceResolver"},
       {"steam_api64.dll", "SteamAPI_Init"},
       {"steam_api64.dll", "SteamAPI_Shutdown"},
       {"steam_api64.dll", "SteamAPI_RunCallbacks"},
@@ -558,6 +656,25 @@ void test_classification() {
       {"steam_api64.dll", "SteamUser"},
       {"steam_api64.dll", "SteamUserStats"},
       {"steam_api64.dll", "SteamUtils"},
+      {"steam_api64.dll", "SteamAPI_GetHSteamPipe"},
+      {"steam_api64.dll", "SteamAPI_GetHSteamUser"},
+      {"steam_api64.dll", "SteamAPI_GetSteamInstallPath"},
+      {"steam_api64.dll", "SteamAPI_InitSafe"},
+      {"steam_api64.dll", "SteamAPI_IsSteamRunning"},
+      {"steam_api64.dll", "SteamAPI_SetBreakpadAppID"},
+      {"steam_api64.dll", "SteamAPI_SetMiniDumpComment"},
+      {"steam_api64.dll", "SteamGameServer_Init"},
+      {"steam_api64.dll", "SteamGameServer_InitSafe"},
+      {"steam_api64.dll", "SteamGameServer_Shutdown"},
+      {"steam_api64.dll", "SteamGameServer_RunCallbacks"},
+      {"steam_api64.dll", "SteamGameServer_GetSteamID"},
+      {"steam_api64.dll", "SteamGameServer_BSecure"},
+      {"steam_api64.dll", "SteamGameServer_GetHSteamPipe"},
+      {"steam_api64.dll", "SteamGameServer_GetHSteamUser"},
+      {"steam_api64.dll", "Steam_GetHSteamUserCurrent"},
+      {"steam_api64.dll", "Steam_RegisterInterfaceFuncs"},
+      {"steam_api64.dll", "Steam_RunCallbacks"},
+      {"steam_api64.dll", "g_pSteamClientGameServer"},
       {"shell32.dll", "ExtractIconExW"},
   };
   int good = 0;
@@ -574,6 +691,12 @@ void test_classification() {
   const char* silent_syms[][2] = {
       {"mfplat.dll", "MFShutdown"},
       {"mfreadwrite.dll", "MFCreateSourceReaderFromURL"},
+      {"mfreadwrite.dll", "MFCreateSourceReaderFromMediaSource"},
+      // A minidump writer needs storage to write into, and the try/catch hooks
+      // only wrap a real breakpad handler: both stay named-silent.
+      {"steam_api64.dll", "SteamAPI_WriteMiniDump"},
+      {"steam_api64.dll", "SteamAPI_UseBreakpadCrashHandler"},
+      {"steam_api64.dll", "SteamAPI_SetTryCatchCallbacks"},
   };
   int silent_ok = 0;
   const int silent_total = (int)(sizeof(silent_syms) / sizeof(silent_syms[0]));

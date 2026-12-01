@@ -80,6 +80,18 @@ int TRT_GUEST_ABI bink_BinkShouldSkip(void* bnk);
 unsigned TRT_GUEST_ABI bink_BinkGetFrameNum(void* bnk);
 int TRT_GUEST_ABI bink_BinkGoto(void* bnk, unsigned frame, int flags);
 int TRT_GUEST_ABI bink_BinkCopyToBuffer(void* bnk, void* buf, int pitch, int desth, int destx, int desty, unsigned flags);
+int TRT_GUEST_ABI bink_BinkPause(void* bnk, int pause);
+int TRT_GUEST_ABI bink_BinkSetVolume(void* bnk, int track, int volume);
+int TRT_GUEST_ABI bink_BinkSetSoundTrack(void* bnk, int track);
+void* TRT_GUEST_ABI bink_BinkAllocateFrameBuffers(void* bnk, void* fb);
+void TRT_GUEST_ABI bink_BinkFreeFrameBuffers(void* bnk);
+void TRT_GUEST_ABI bink_BinkRegisterFrameBuffers(void* bnk, void* fb);
+int TRT_GUEST_ABI bink_BinkControlBackgroundIO(void* bnk, unsigned control);
+unsigned int TRT_GUEST_ABI bink_BinkSetIOSize(unsigned int size);
+int TRT_GUEST_ABI bink_BinkStartAsyncThread(int thread_num, void* param);
+int TRT_GUEST_ABI bink_BinkWaitStopAsyncThread(int thread_num);
+int TRT_GUEST_ABI bink_BinkDoFrameAsyncMulti(void* bnk, unsigned int flags, void* out);
+int TRT_GUEST_ABI bink_BinkDoFrameAsyncWait(void* bnk, unsigned int max_wait);
 
 int TRT_GUEST_ABI miles_AIL_startup(void);
 int TRT_GUEST_ABI miles_AIL_shutdown(void);
@@ -272,12 +284,18 @@ int main() {
   printf("-- Bink 2 Video\n");
   CHECK(trt_bridge_register_bink() == 0, "trt_bridge_register_bink succeeds");
   void* bnk = bink_BinkOpen("fake.bik", 0);
-  CHECK(bnk != nullptr, "BinkOpen returns non-null dummy structure");
+  CHECK(bnk != nullptr, "BinkOpen returns a handle even for an unreadable movie");
   BinkHeader* hdr = (BinkHeader*)bnk;
-  CHECK(hdr->Width == 1920 && hdr->Height == 1080, "Bink dummy header has 1080p resolution");
-  CHECK(hdr->Frames >= 1 && hdr->FrameNum == 1, "Bink dummy header indicates frame ready");
+  CHECK(hdr->Width == 0 && hdr->Height == 0,
+        "an unreadable .bik reports no geometry instead of inventing 1080p");
+  CHECK(hdr->Frames == 1 && hdr->FrameNum == 1,
+        "the unreadable movie still has one frame ready so a cutscene cannot hang");
 
   CHECK(bink_BinkShouldSkip(bnk) == 1, "BinkShouldSkip indicates skip to main menu");
+  CHECK(bink_BinkPause(bnk, 1) == 1 && bink_BinkShouldSkip(bnk) == 0,
+        "a paused movie is not skipped (BinkShouldSkip reads the pause state)");
+  CHECK(bink_BinkPause(bnk, 0) == 0 && bink_BinkShouldSkip(bnk) == 1,
+        "unpausing makes the movie skippable again");
   CHECK(bink_BinkDoFrame(bnk) == 0, "BinkDoFrame succeeds");
   CHECK(bink_BinkNextFrame(bnk) == 0, "BinkNextFrame succeeds");
   CHECK(bink_BinkWait(bnk) == 0, "BinkWait returns ready (0)");
@@ -291,7 +309,79 @@ int main() {
   memset(bink_fb, 0xAA, sizeof(bink_fb));
   bink_BinkCopyToBuffer(bnk, bink_fb, 16, 4, 0, 0, 0);
   CHECK(bink_fb[0] == 0 && bink_fb[63] == 0, "BinkCopyToBuffer clears target buffer cleanly to black");
+
+  // Per-handle audio/IO state really lives on the handle.
+  trt_bink_snapshot snap;
+  CHECK(trt_bink_snapshot_state(bnk, &snap) == 1 && !snap.has_file,
+        "snapshot of the unreadable handle reports no backing file");
+  CHECK(bink_BinkSetSoundTrack(bnk, 1) == 1 && bink_BinkSetVolume(bnk, 1, 12345) == 1,
+        "BinkSetSoundTrack/BinkSetVolume accept a valid track");
+  CHECK(bink_BinkSetVolume(bnk, 99, 1) == 0, "an out-of-range track is refused");
+  bink_BinkRegisterFrameBuffers(bnk, bink_fb);
+  void* fb_set = bink_BinkAllocateFrameBuffers(bnk, nullptr);
+  CHECK(bink_BinkControlBackgroundIO(bnk, 1) == 1, "BinkControlBackgroundIO stores the mode");
+  CHECK(bink_BinkDoFrameAsyncMulti(bnk, 0, nullptr) == 0, "BinkDoFrameAsyncMulti starts a frame");
+  CHECK(trt_bink_snapshot_state(bnk, &snap) == 1 && snap.track == 1 &&
+            snap.volume == 12345 && snap.registered_buffers &&
+            snap.has_frame_buffers && fb_set != nullptr &&
+            snap.background_io == 1 && snap.async_frame_pending == 1,
+        "the snapshot reports the track, volume, buffers, IO mode and pending frame");
+  CHECK(bink_BinkDoFrameAsyncWait(bnk, 0) == 0 &&
+            trt_bink_snapshot_state(bnk, &snap) == 1 && !snap.async_frame_pending,
+        "BinkDoFrameAsyncWait completes the pending frame");
+  CHECK(bink_BinkStartAsyncThread(0, nullptr) == 1 &&
+            trt_bink_snapshot_state(bnk, &snap) == 1 && snap.async_threads == 1,
+        "BinkStartAsyncThread records a running decode thread");
+  CHECK(bink_BinkWaitStopAsyncThread(0) == 0 &&
+            trt_bink_snapshot_state(bnk, &snap) == 1 && snap.async_threads == 0,
+        "BinkWaitStopAsyncThread joins it again");
+  CHECK(bink_BinkSetIOSize(32u * 1024u) == 32u * 1024u,
+        "BinkSetIOSize returns the IO size it will now use");
+  bink_BinkFreeFrameBuffers(bnk);
+  CHECK(trt_bink_snapshot_state(bnk, &snap) == 1 && !snap.has_frame_buffers,
+        "BinkFreeFrameBuffers releases the handle's buffer set");
   CHECK(bink_BinkClose(bnk) == 0, "BinkClose succeeds");
+
+  // A real .bik: BinkOpen parses the container header instead of guessing.
+  const char* bik_path = "/tmp/trt_bink_probe.bik";
+  FILE* bf = fopen(bik_path, "wb");
+  CHECK(bf != nullptr, "created a probe .bik on disk");
+  if (bf) {
+    unsigned char bh[44] = {};
+    memcpy(bh, "BIK", 3);
+    auto put = [&](size_t off, unsigned v) { memcpy(bh + off, &v, 4); };
+    put(4, 44u + 1024u);
+    put(8, 120u);   // frames
+    put(12, 4096u);
+    put(16, 120u);
+    put(20, 1280u);
+    put(24, 720u);
+    put(28, 30000u);
+    put(32, 1001u);
+    put(36, 0x8u);
+    put(40, 2u);
+    fwrite(bh, 1, sizeof(bh), bf);
+    unsigned char pad[1024] = {};
+    fwrite(pad, 1, sizeof(pad), bf);
+    fclose(bf);
+  }
+  void* real_bnk = bink_BinkOpen(bik_path, 0);
+  CHECK(real_bnk != nullptr, "BinkOpen on a real .bik returns a handle");
+  if (real_bnk) {
+    BinkHeader* rh = (BinkHeader*)real_bnk;
+    CHECK(rh->Width == 1280 && rh->Height == 720,
+          "the parsed header carries the file's 1280x720 geometry");
+    CHECK(rh->Frames == 120 && rh->FrameNum == 1,
+          "the parsed header carries the file's 120 frames");
+    CHECK(rh->FrameRate == 29 && rh->FrameRateDiv == 1001,
+          "the parsed header carries 30000/1001 fps");
+    CHECK(rh->NumTracks == 2, "the parsed header carries the two audio tracks");
+    CHECK(trt_bink_snapshot_state(real_bnk, &snap) == 1 && snap.has_file &&
+              snap.file_size == 44u + 1024u && snap.bink_type == 1,
+          "the handle keeps the open file and the Bink 1 container type");
+    CHECK(bink_BinkClose(real_bnk) == 0, "BinkClose releases the parsed movie");
+  }
+  remove(bik_path);
 
   void* bnk_dir = bink_BinkOpenDirect("intro.bik", 0);
   CHECK(bnk_dir != nullptr, "BinkOpenDirect returns non-null dummy structure");

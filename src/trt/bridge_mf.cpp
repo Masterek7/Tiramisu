@@ -16,6 +16,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#  include <io.h>  // _chsize_s
+#else
+#  include <unistd.h>  // ftruncate
+#endif
 #include <vector>
 
 namespace {
@@ -1124,11 +1129,24 @@ i32 TRT_GUEST_ABI mf_DXVA2CreateDirect3DDeviceManager9(u32* reset_tok, void** ou
 // ============================================================================
 // IMFByteStream
 // ============================================================================
+// A byte stream is either an empty placeholder (a source the bridge resolved
+// but cannot decode) or a REAL file-backed stream: MFCreateFile and the source
+// resolver open the guest's own file, and Read/Seek/GetLength/IsEndOfStream
+// answer from those bytes. The file is the title's, not storage the bridge
+// invents, and it is closed when the last reference drops.
 struct mf_bytestream_obj {
   const void** vtbl = nullptr;
   std::atomic<u32> ref{1};
   u64 pos = 0;
   u64 length = 0;
+  FILE* fp = nullptr;
+  u32 caps = 0x00000001u /*READABLE*/ | 0x00000004u /*SEEKABLE*/;
+  bool writable = false;
+  u32 last_read = 0;
+  u32 last_write = 0;
+  ~mf_bytestream_obj() {
+    if (fp) fclose(fp);
+  }
 };
 
 i32 TRT_GUEST_ABI mfbs_QI(void* s, const u8*, void** out) {
@@ -1146,8 +1164,9 @@ u32 TRT_GUEST_ABI mfbs_Release(void* s) {
   if (c == 0) delete b;
   return c;
 }
-i32 TRT_GUEST_ABI mfbs_GetCapabilities(void*, u32* caps) {
-  if (caps) *caps = 0x00000001u /*MFBYTESTREAM_IS_READABLE*/ | 0x00000004u /*MFBYTESTREAM_IS_SEEKABLE*/;
+i32 TRT_GUEST_ABI mfbs_GetCapabilities(void* s, u32* caps) {
+  if (!caps) return E_POINTER_;
+  *caps = ((mf_bytestream_obj*)s)->caps;
   return S_OK_;
 }
 i32 TRT_GUEST_ABI mfbs_GetLength(void* s, u64* len) {
@@ -1155,14 +1174,32 @@ i32 TRT_GUEST_ABI mfbs_GetLength(void* s, u64* len) {
   *len = ((mf_bytestream_obj*)s)->length;
   return S_OK_;
 }
-i32 TRT_GUEST_ABI mfbs_SetLength(void*, u64) { return S_OK_; }
+static int mf_truncate_file(FILE* fp, u64 len) {
+#ifdef _WIN32
+  return _chsize_s(_fileno(fp), (__int64)len) == 0 ? 0 : -1;
+#else
+  return ftruncate(fileno(fp), (off_t)len);
+#endif
+}
+
+i32 TRT_GUEST_ABI mfbs_SetLength(void* s, u64 len) {
+  auto* b = (mf_bytestream_obj*)s;
+  if (!b->fp || !b->writable) return E_NOTIMPL_;
+  fflush(b->fp);
+  if (mf_truncate_file(b->fp, len) != 0) return 0x80070005u /*E_ACCESSDENIED*/;
+  b->length = len;
+  if (b->pos > len) b->pos = len;
+  return S_OK_;
+}
 i32 TRT_GUEST_ABI mfbs_GetCurrentPosition(void* s, u64* pos) {
   if (!pos) return E_POINTER_;
   *pos = ((mf_bytestream_obj*)s)->pos;
   return S_OK_;
 }
 i32 TRT_GUEST_ABI mfbs_SetCurrentPosition(void* s, u64 pos) {
-  ((mf_bytestream_obj*)s)->pos = pos;
+  auto* b = (mf_bytestream_obj*)s;
+  b->pos = pos;
+  if (b->fp) fseek(b->fp, (long)pos, SEEK_SET);
   return S_OK_;
 }
 i32 TRT_GUEST_ABI mfbs_IsEndOfStream(void* s, int* eos) {
@@ -1171,26 +1208,46 @@ i32 TRT_GUEST_ABI mfbs_IsEndOfStream(void* s, int* eos) {
   *eos = (b->pos >= b->length) ? 1 : 0;
   return S_OK_;
 }
-i32 TRT_GUEST_ABI mfbs_Read(void*, u8*, u32, u32* read) {
+i32 TRT_GUEST_ABI mfbs_Read(void* s, u8* buf, u32 cb, u32* read) {
+  auto* b = (mf_bytestream_obj*)s;
   if (read) *read = 0;
+  if (!b->fp) return S_OK_;  // placeholder stream: a truthful zero bytes
+  if (!buf && cb) return E_POINTER_;
+  u32 want = cb;
+  if (b->pos < b->length && (u64)want > b->length - b->pos)
+    want = (u32)(b->length - b->pos);
+  const size_t got = want ? fread(buf, 1, want, b->fp) : 0;
+  b->pos += got;
+  b->last_read = (u32)got;
+  if (read) *read = (u32)got;
   return S_OK_;
 }
-i32 TRT_GUEST_ABI mfbs_BeginRead(void*, u8*, u32, void* cb, void* state) {
-  if (cb) {
+i32 TRT_GUEST_ABI mfbs_BeginRead(void* s, u8* buf, u32 cb, void* cb_obj, void* state) {
+  u32 got = 0;
+  mfbs_Read(s, buf, cb, &got);
+  if (cb_obj) {
     void* res = nullptr;
-    mf_MFCreateAsyncResult(nullptr, cb, state, &res);
-    const void** vt = *(const void***)cb;
-    if (vt && vt[4]) trt_call_guest((void*)vt[4], (u64)(uintptr_t)cb, (u64)(uintptr_t)res, 0, 0);
+    mf_MFCreateAsyncResult(nullptr, cb_obj, state, &res);
+    const void** vt = *(const void***)cb_obj;
+    if (vt && vt[4]) trt_call_guest((void*)vt[4], (u64)(uintptr_t)cb_obj, (u64)(uintptr_t)res, 0, 0);
     if (res) mfar_Release(res);
   }
   return S_OK_;
 }
-i32 TRT_GUEST_ABI mfbs_EndRead(void*, void*, u32* read) {
-  if (read) *read = 0;
+i32 TRT_GUEST_ABI mfbs_EndRead(void* s, void*, u32* read) {
+  if (read) *read = ((mf_bytestream_obj*)s)->last_read;
   return S_OK_;
 }
-i32 TRT_GUEST_ABI mfbs_Write(void*, const u8*, u32 cb, u32* written) {
-  if (written) *written = cb;
+i32 TRT_GUEST_ABI mfbs_Write(void* s, const u8* buf, u32 cb, u32* written) {
+  auto* b = (mf_bytestream_obj*)s;
+  if (written) *written = 0;
+  if (!b->fp || !b->writable) return 0x80070005u /*E_ACCESSDENIED*/;
+  if (!buf && cb) return E_POINTER_;
+  const size_t put = cb ? fwrite(buf, 1, cb, b->fp) : 0;
+  b->pos += put;
+  if (b->pos > b->length) b->length = b->pos;
+  b->last_write = (u32)put;
+  if (written) *written = (u32)put;
   return S_OK_;
 }
 i32 TRT_GUEST_ABI mfbs_BeginWrite(void*, const u8*, u32, void* cb, void* state) {
@@ -1203,20 +1260,36 @@ i32 TRT_GUEST_ABI mfbs_BeginWrite(void*, const u8*, u32, void* cb, void* state) 
   }
   return S_OK_;
 }
-i32 TRT_GUEST_ABI mfbs_EndWrite(void*, void*, u32* written) {
-  if (written) *written = 0;
+i32 TRT_GUEST_ABI mfbs_EndWrite(void* s, void*, u32* written) {
+  if (written) *written = ((mf_bytestream_obj*)s)->last_write;
   return S_OK_;
 }
 i32 TRT_GUEST_ABI mfbs_Seek(void* s, u32 origin, i64 off, u32, u64* cur_pos) {
   auto* b = (mf_bytestream_obj*)s;
-  if (origin == 0) b->pos = (off > 0) ? (u64)off : 0;
-  else if (origin == 1) b->pos = (i64)b->pos + off > 0 ? (u64)((i64)b->pos + off) : 0;
-  else if (origin == 2) b->pos = (i64)b->length + off > 0 ? (u64)((i64)b->length + off) : 0;
+  i64 base = 0;
+  if (origin == 1) base = (i64)b->pos;
+  else if (origin == 2) base = (i64)b->length;
+  i64 next = base + off;
+  b->pos = next > 0 ? (u64)next : 0;
+  if (b->fp) fseek(b->fp, (long)b->pos, SEEK_SET);
   if (cur_pos) *cur_pos = b->pos;
   return S_OK_;
 }
-i32 TRT_GUEST_ABI mfbs_Flush(void*) { return S_OK_; }
-i32 TRT_GUEST_ABI mfbs_Close(void*) { return S_OK_; }
+i32 TRT_GUEST_ABI mfbs_Flush(void* s) {
+  auto* b = (mf_bytestream_obj*)s;
+  if (b->fp && b->writable) fflush(b->fp);
+  return S_OK_;
+}
+i32 TRT_GUEST_ABI mfbs_Close(void* s) {
+  auto* b = (mf_bytestream_obj*)s;
+  if (b->fp) {
+    fclose(b->fp);
+    b->fp = nullptr;
+  }
+  b->caps = 0;
+  b->writable = false;
+  return S_OK_;
+}
 
 const void* g_mfbytestream_vtbl[18] = {
     (const void*)&mfbs_QI, (const void*)&mfbs_AddRef, (const void*)&mfbs_Release,
@@ -1302,6 +1375,48 @@ u32 TRT_GUEST_ABI mfsres_Release(void* s) {
   return c;
 }
 
+// Open the guest's own file behind a byte stream, through the same VFS every
+// other file call uses. Returns S_OK with fp == nullptr when there is no URL
+// (a placeholder stream), or the Win32 file-not-found HRESULT when the title
+// named a file that is not there.
+static i32 mf_open_stream_file(mf_bytestream_obj* bs, const u16* url,
+                               u32 access_mode, u32 open_mode) {
+  if (!url) return S_OK_;
+  char host_path[1024] = {};
+  const bool write = (access_mode & 0x00000003u) != 0x00000001u;
+  if (trt_vfs_resolve_utf16_rw(url, write, host_path, sizeof(host_path)) != 0)
+    host_path[0] = 0;  // not a guest path: the literal-path fallback below
+  const char* mode = write ? "r+b" : "rb";
+  if (write) {
+    if (open_mode & 0x00000008u) mode = "w+b";          // DELETE_IF_EXIST
+    else if (open_mode & 0x00000002u) mode = "w+b";     // RESET_IF_EXIST
+    else if (open_mode & 0x00000004u) mode = "a+b";     // APPEND_IF_EXIST
+  }
+  FILE* fp = host_path[0] ? fopen(host_path, mode) : nullptr;
+  if (!fp && write) fp = host_path[0] ? fopen(host_path, "w+b") : nullptr;
+  if (!fp) {
+    // A POSIX-absolute path is already a host path (the guest's Z: view of the
+    // host root). Try it verbatim before declaring the file missing.
+    char utf8[1024] = {};
+    if (trt_utf16_to_utf8(url, utf8, sizeof(utf8)) == 0 && utf8[0] == '/') {
+      fp = fopen(utf8, mode);
+      if (!fp && write) fp = fopen(utf8, "w+b");
+    }
+  }
+  if (!fp) return 0x80070002u;
+  fseek(fp, 0, SEEK_END);
+  const long end = ftell(fp);
+  fseek(fp, 0, SEEK_SET);
+  bs->fp = fp;
+  bs->length = end > 0 ? (u64)end : 0;
+  bs->writable = write;
+  bs->caps = 0x00000004u /*SEEKABLE*/;
+  if (!write || !(open_mode & 0x00000004u))
+    bs->caps |= 0x00000001u /*READABLE*/;
+  if (write) bs->caps |= 0x00000002u /*WRITABLE*/;
+  return S_OK_;
+}
+
 static void* create_resolved_object(u32 flags, u32* obj_type) {
   if (flags & 0x02u /*MF_RESOLUTION_BYTESTREAM*/) {
     if (obj_type) *obj_type = 2u; // MF_OBJECT_BYTESTREAM
@@ -1317,8 +1432,26 @@ static void* create_resolved_object(u32 flags, u32* obj_type) {
 
 i32 TRT_GUEST_ABI mfsres_CreateObjectFromURL(void*, const u16* url, u32 flags,
                                              void* props, u32* obj_type, void** out) {
-  (void)url; (void)props;
+  (void)props;
   if (!out) return E_POINTER_;
+  *out = nullptr;
+  // The resolver really opens the title's file: a bytestream result carries its
+  // bytes and length, and a missing file is the same named failure a real MF
+  // would hand back. No URL keeps the placeholder surface (honest zero bytes).
+  auto* bs = new mf_bytestream_obj();
+  bs->vtbl = g_mfbytestream_vtbl;
+  const i32 hr = mf_open_stream_file(bs, url, 0x00000001u /*READ*/, 0u);
+  if (hr != S_OK_) {
+    delete bs;
+    return hr;
+  }
+  if (flags & 0x02u /*MF_RESOLUTION_BYTESTREAM*/) {
+    if (obj_type) *obj_type = 2u;  // MF_OBJECT_BYTESTREAM
+    *out = bs;
+    return S_OK_;
+  }
+  mfbs_Release(bs);
+  if (obj_type) *obj_type = 1u;  // MF_OBJECT_MEDIASOURCE
   *out = create_resolved_object(flags, obj_type);
   return S_OK_;
 }
@@ -1385,12 +1518,24 @@ const void* g_mfsrcresolver_vtbl[10] = {
     (const void*)&mfsres_CancelObjectCreation,
 };
 
+// MFCreateFile(eAccessMode, eOpenMode, dwFlags, pwszFileURL, pAttributes,
+//              ppIByteStream) -- SIX parameters. The bridge used to take five,
+// so pAttributes landed in the out slot and the caller's real out pointer was
+// never written: a guest crash no test could see because nothing read the
+// stream. The signature now matches mfapi.h and the stream is file-backed.
 i32 TRT_GUEST_ABI mf_MFCreateFile(u32 access_mode, u32 open_mode, u32 flags,
-                                  const u16* url, void** out_stream) {
-  (void)access_mode; (void)open_mode; (void)flags; (void)url;
+                                  const u16* url, void* attributes,
+                                  void** out_stream) {
+  (void)flags; (void)attributes;
   if (!out_stream) return E_POINTER_;
+  *out_stream = nullptr;
   auto* bs = new mf_bytestream_obj();
   bs->vtbl = g_mfbytestream_vtbl;
+  const i32 hr = mf_open_stream_file(bs, url, access_mode, open_mode);
+  if (hr != S_OK_) {
+    delete bs;
+    return hr;
+  }
   *out_stream = bs;
   return S_OK_;
 }
