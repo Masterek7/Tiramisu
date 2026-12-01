@@ -888,6 +888,13 @@ void* TRT_STDCALL trt_VirtualAlloc(void* addr, u64 bytes, u32 type, u32 prot) {
   // with exactly this combination). Rejecting it fails the whole GC probe.
   const bool write_watch = (type & 0x00200000u) != 0;
   type &= ~0x00200000u;
+  // MEM_LARGE_PAGES (0x20000000): UWP AppContainer lacks SeLockMemoryPrivilege.
+  // Degrade to 4 KB pages silently instead of failing the allocation.
+  const bool large_pages = (type & 0x20000000u) != 0;
+  type &= ~0x20000000u;
+  if (large_pages) {
+    trt_core_log("kernel32: VirtualAlloc MEM_LARGE_PAGES -> degrading to 4KB pages (no SeLockMemoryPrivilege)");
+  }
   if (!(type & 0x3000u)) {
     set_err_for_current_thread(87);  // INVALID_PARAMETER
     return nullptr;

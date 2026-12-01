@@ -4524,6 +4524,11 @@ static LONG WINAPI startup_veh_filter(EXCEPTION_POINTERS* ep) {
     ::SetLastError(prior_error);
     if (resumed) return EXCEPTION_CONTINUE_EXECUTION;
   }
+  if (code == 0x80000001 /* STATUS_GUARD_PAGE_VIOLATION */) {
+    // PAGE_GUARD: raise once, strip the guard bit, continue execution.
+    trt_core_log("veh: STATUS_GUARD_PAGE_VIOLATION -> continuing (guard page hit)");
+    return EXCEPTION_CONTINUE_EXECUTION;
+  }
   if (code == 0x406D1388 /* SetThreadName */ ||
       code == 0x000006BA /* RPC_S_SERVER_UNAVAILABLE */ ||
       code == 0x000006BE /* RPC_S_CALL_FAILED */ ||

@@ -423,6 +423,63 @@ int main() {
     CHECK(memcmp(dst, payload, sizeof(payload) - 1) == 0,
           "DirectStorage read transferred exact file bytes into memory");
 
+    // Compressed (GDeflate/zlib) DirectStorage read.
+    {
+      static const unsigned char zpayload[] = {120, 156, 115, 241, 12, 114, 117, 14, 9, 14, 241, 15, 114, 116, 119, 141, 15, 241, 12, 114, 244, 245, 12, 14, 141, 15, 112, 140, 244, 241, 119, 116, 137, 55, 52, 50, 54, 49, 53, 3, 0, 209, 128, 10, 155};
+      char ztmpl[] = "/tmp/trt_dstorage_z_XXXXXX";
+      int zfd = mkstemp(ztmpl);
+      CHECK(zfd >= 0, "created temp compressed payload");
+      CHECK(write(zfd, zpayload, sizeof(zpayload)) == (ssize_t)sizeof(zpayload), "wrote compressed payload");
+      close(zfd);
+      u16 zwpath[256] = {};
+      for (size_t i = 0; ztmpl[i] && i + 1 < 256; ++i) zwpath[i] = (u16)(unsigned char)ztmpl[i];
+      void* zfile = nullptr;
+      CHECK(((open_file_fn)fvt[4])(factory, zwpath, &k_file_iid, &zfile) == 0 && zfile != nullptr, "OpenFile compressed");
+      u8 zdst[64] = {};
+      struct {
+        u8 options[16];
+        u8 source[24];
+        u8 destination[40];
+        u32 uncompressed_size;
+        u64 cancellation_tag;
+        const char* name;
+      } zreq = {};
+      zreq.options[0] = 1; // compression format non-zero
+      u32 zcomp_sz = (u32)sizeof(zpayload);
+      memcpy(zreq.source + 0, &zfile, 8);
+      u64 zoff0 = 0;
+      memcpy(zreq.source + 8, &zoff0, 8);
+      memcpy(zreq.source + 16, &zcomp_sz, 4);
+      void* zdst_ptr = zdst;
+      memcpy(zreq.destination + 0, &zdst_ptr, 8);
+      u32 zunc = 37;
+      memcpy(zreq.destination + 8, &zunc, 4);
+      zreq.uncompressed_size = zunc;
+      void* zstatus = nullptr;
+      CHECK(((create_status_fn)fvt[5])(factory, 4, "z_status", &k_status_iid, &zstatus) == 0 && zstatus != nullptr, "status array compressed");
+      void* zqueue = nullptr;
+      struct { u64 source_type; u16 capacity; int8_t priority; const char* name; void* device; } zqdesc = {0, 0x80u, 0, "z_q", nullptr};
+      CHECK(((create_queue_fn)fvt[3])(factory, &zqdesc, &k_queue1_iid, &zqueue) == 0 && zqueue != nullptr, "queue compressed");
+      auto** zqvt = *(void***)zqueue;
+      auto** zsvt = *(void***)zstatus;
+      ((enqueue_req_fn)zqvt[3])(zqueue, &zreq);
+      ((enqueue_stat_fn)zqvt[4])(zqueue, zstatus, 0);
+      ((submit_fn)zqvt[6])(zqueue);
+      bool zdone = false;
+      for (int i = 0; i < 200; ++i) {
+        if (((is_complete_fn)zsvt[3])(zstatus, 0)) { zdone = true; break; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      CHECK(zdone && ((get_hr_fn)zsvt[4])(zstatus, 0) == 0, "compressed read completed with S_OK");
+      CHECK(memcmp(zdst, "DIRECTSTORAGE_TIRAMISU_PAYLOAD_123456", 37) == 0, "DirectStorage decompressed exact bytes");
+      ((close_fn)zqvt[8])(zqueue);
+      ((release_fn)zqvt[2])(zqueue);
+      ((release_fn)zsvt[2])(zstatus);
+      auto** zfilevt = *(void***)zfile;
+      ((close_fn)zfilevt[3])(zfile);
+      unlink(ztmpl);
+    }
+
     ((close_fn)qvt[8])(queue);
     ((release_fn)qvt[2])(queue);
     ((release_fn)svt[2])(status);
