@@ -31,24 +31,26 @@ Entries are appended as work lands; every claim points at a gate or a file.
   `EventWrite*`, `dbghelp/dbgcore!SymFromAddr`, `SymLoadModuleEx`,
   `oleacc!AccessibleObjectFromPoint`. The mask lookup is memoised on the
   table's string pointers so hot imports do not re-search per call.
-- **Pinned, not guessed:** six exports no machine-readable source declares
+- **Pinned, not guessed:** eight exports no machine-readable source declares
   (`D3DX11CreateShaderResourceViewFromFileA/W`,
   `D3DX10CreateShaderResourceViewFromMemory`, `PowerCreateRequest`,
-  `PowerSetRequest`, `PowerClearRequest`) carry the published parameter list
-  and the `learn.microsoft.com` page it was read from.
-- **Evidence:** `tests/out/test_conformance` → `builtin=6905 with_abi=5025
-  cdecl=1764 gaps=116`, `new=0`, ALL PASS (was `with_abi=4710 gaps=431`).
-  The generated include is 1,824 `__stdcall` (28 with a wide mask) + 206
-  `__cdecl`. `tests/abi-gaps.baseline` regenerated to 116 entries.
+  `PowerSetRequest`, `PowerClearRequest`, `EventWriteEx`,
+  `EventActivityIdControl`) carry the published parameter list and the
+  `learn.microsoft.com` page it was read from.
+- **Evidence:** `tests/out/test_conformance` → `builtin=6905 with_abi=5027
+  cdecl=1764 gaps=114`, `new=0`, ALL PASS (was `with_abi=4710 gaps=431`).
+  The generated include is 1,826 `__stdcall` (30 with a wide mask) + 206
+  `__cdecl`. `tests/abi-gaps.baseline` regenerated to 114 entries.
   `SKIP_PRECOMPILE=1 tools/build-test.sh` → exit 0, all suites `ALL PASS`;
   `SKIP_GATE=1 tools/build-host.sh` → exit 0.
 - **Remainder, still named in the baseline:** 72 CRIWARE exports (no spec and
   no SDK header anywhere local — the bridge stubs declare fewer parameters
   than the real API, so its signature is not an ABI source), 27 ordinal-only
   XInput entries (`#101`–`#103` guide-button exports and the 9_1_0 layout have
-  no spec in any Wine generation), and 17 vendor tails (`ncrypt`, `dhcpcsvc`,
-  `cryptui`, `EventActivityIdControl`/`EventWriteEx`, `AVISendMessage`,
-  `XAudio2CreateWithVersionInfo`, `PowerCloseRequest`, `directxmath`).
+  no spec in any Wine generation), and 15 vendor tails (`ncrypt` 4,
+  `dhcpcsvc` 3, `cryptui` 2, `AVISendMessage`,
+  `XAudio2CreateWithVersionInfo`, `PowerCloseRequest`, `directxmath`,
+  `comctl32!#380`).
 
 ## 2026-11-30 — full PE32 ABI surface (generated from Wine specs + bridge prototypes)
 

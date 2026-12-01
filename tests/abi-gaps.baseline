@@ -85,8 +85,6 @@ ncrypt.dll!NCryptDeriveKey
 ncrypt.dll!NCryptEnumStorageProviders
 ncrypt.dll!NCryptKeyDerivation
 ncrypt.dll!NCryptSecretAgreement
-ntdll.dll!EventActivityIdControl
-ntdll.dll!EventWriteEx
 powrprof.dll!PowerCloseRequest
 shfolder.dll!SHGetKnownFolderPath
 xaudio2_9.dll!XAudio2CreateWithVersionInfo

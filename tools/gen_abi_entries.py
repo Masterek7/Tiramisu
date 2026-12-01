@@ -310,6 +310,17 @@ PINNED: dict[str, tuple[str, int, int, str]] = {
         "stdcall", 2, 0,
         "learn.microsoft.com/windows/win32/api/winbase/"
         "nf-winbase-powerclearrequest"),
+    # Wine's evntprov.h stops at EventWrite; these two are published under
+    # evntprov.h too, and the 64-bit REGHANDLE/ULONG64 parameters make them
+    # two slots each.
+    "EventWriteEx": (
+        "stdcall", 10, 5,
+        "learn.microsoft.com/windows/win32/api/evntprov/"
+        "nf-evntprov-eventwriteex"),
+    "EventActivityIdControl": (
+        "stdcall", 2, 0,
+        "learn.microsoft.com/windows/win32/api/evntprov/"
+        "nf-evntprov-eventactivityidcontrol"),
 }
 
 # A parameter of one of these types occupies two 32-bit stack slots (or, for
