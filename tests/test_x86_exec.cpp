@@ -570,7 +570,10 @@ int main() {
         CHECK(x86_is_cdecl("kernel32", "Sleep") == 0, "Sleep classified __stdcall");
         CHECK(x86_arg_count("kernel32", "CreateFileW") == 7, "CreateFileW arg count 7");
         CHECK(x86_arg_count("user32", "CreateWindowExW") == 12, "CreateWindowExW arg count 12");
-        CHECK(x86_arg_count("d3d11", "D3D11CreateDevice") == 7, "D3D11CreateDevice arg count 7");
+        // D3D11CreateDevice takes 10 arguments (adapter, driver type, software,
+        // flags, feature levels, level count, SDK version, device, level,
+        // context); the table carried 7, which under-popped a PE32 guest.
+        CHECK(x86_arg_count("d3d11", "D3D11CreateDevice") == 10, "D3D11CreateDevice arg count 10");
         CHECK(x86_arg_count("kernel32", "TlsSetValue") == 2, "TlsSetValue arg count 2");
     }
 

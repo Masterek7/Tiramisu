@@ -62,6 +62,9 @@ static uint32_t lookup_ptr_mask(x86_context* ctx, const char* module,
 #endif
 
 // Call an already-resolved 64-bit bridge function with 32-bit arguments.
+static unsigned lookup_wide_mask(const char* module, const char* symbol);
+
+// Call an already-resolved 64-bit bridge function with 32-bit arguments.
 static uint32_t x86_call_fn(x86_context* ctx, void* fn, const char* module,
                             const char* symbol, uint32_t* args, int nargs) {
 
@@ -78,21 +81,50 @@ static uint32_t x86_call_fn(x86_context* ctx, void* fn, const char* module,
                  module, symbol, nargs, args[0], nargs > 1 ? args[1] : 0u, mask);
         ctx->log(t);
     }
-    uint64_t a[16];
-    for (int i = 0; i < 16; i++) {
-        uint32_t v = (i < nargs) ? args[i] : 0;
-        if (i < nargs && (mask & (1u << i)) && ctx->mem.base && v) {
-            // Guest VA -> host pointer into the contiguous 4GB reservation.
-            a[i] = (uint64_t)(uintptr_t)(ctx->mem.base + v);
-        } else {
-            a[i] = (uint64_t)v;
+    uint64_t a[16] = {0};
+    // A 64-bit parameter arrives as two guest stack slots (low dword then high
+    // dword) and has to be re-joined into one host argument; everything after
+    // it shifts down by a slot.  Only entries the table marks wide take this
+    // path, so an ordinary call still widens slot-for-slot.
+    const unsigned wide = lookup_wide_mask(module, symbol);
+    int ncall = nargs;
+    if (wide) {
+        int slot = 0, p = 0;
+        while (slot < nargs && p < 16) {
+            if (wide & (1u << p)) {
+                uint32_t lo = args[slot];
+                uint32_t hi = (slot + 1 < nargs) ? args[slot + 1] : 0;
+                a[p++] = (uint64_t)lo | ((uint64_t)hi << 32);
+                slot += 2;
+            } else {
+                uint32_t v = args[slot];
+                if ((mask & (1u << slot)) && ctx->mem.base && v) {
+                    // Guest VA -> host pointer into the contiguous 4GB reservation.
+                    a[p] = (uint64_t)(uintptr_t)(ctx->mem.base + v);
+                } else {
+                    a[p] = (uint64_t)v;
+                }
+                ++p;
+                ++slot;
+            }
+        }
+        ncall = p;
+    } else {
+        for (int i = 0; i < 16; i++) {
+            uint32_t v = (i < nargs) ? args[i] : 0;
+            if (i < nargs && (mask & (1u << i)) && ctx->mem.base && v) {
+                // Guest VA -> host pointer into the contiguous 4GB reservation.
+                a[i] = (uint64_t)(uintptr_t)(ctx->mem.base + v);
+            } else {
+                a[i] = (uint64_t)v;
+            }
         }
     }
 
     typedef uint64_t (TRT_BRIDGE_ABI *generic_fn)(...);
     generic_fn gfn = (generic_fn)fn;
     uint64_t r = 0;
-    switch (nargs) {
+    switch (ncall) {
         case 0: r = gfn(); break;
         case 1: r = gfn(a[0]); break;
         case 2: r = gfn(a[0], a[1]); break;
@@ -112,7 +144,7 @@ static uint32_t x86_call_fn(x86_context* ctx, void* fn, const char* module,
         case 16: r = gfn(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]); break;
         default: {
             char buf[256];
-            snprintf(buf, sizeof(buf), "x86_bridge: too many args (%d) for %s!%s", nargs, module, symbol);
+            snprintf(buf, sizeof(buf), "x86_bridge: too many args (%d) for %s!%s", ncall, module, symbol);
             if (ctx->log) ctx->log(buf);
             return 0;
         }
@@ -140,9 +172,119 @@ uint32_t x86_call_bridge(x86_context* ctx, const char* module, const char* symbo
 }
 
 
+// ---- Generated ABI table -------------------------------------------------
+// tools/gen_abi_entries.py reads Wine's DLL specs (calling convention + exact
+// parameter list for every export) and Tiramisu's own bridge prototypes for
+// the extensions those specs do not list, then writes gen/gen_abi_arity.inc.
+// The hand table below predates it and still wins where it has an entry.
+// `cdecl` is a calling-convention keyword under MSVC, so the flag is is_cdecl.
+// `wide` is a bitmask over parameters: bit i set means parameter i arrives as
+// two guest stack slots (an int64/double, or an 8-byte struct by value) and
+// gets merged before the bridge sees it.
+struct gen_abi_ent {
+    const char* mod;
+    const char* sym;
+    int n;
+    unsigned is_cdecl;
+    unsigned wide;
+};
+static const gen_abi_ent k_gen_abi[] = {
+#define ABI_ENTRY(m, s, n) { m, s, n, 0, 0 },
+#define ABI_CDECL(m, s, n) { m, s, n, 1, 0 },
+#define ABI_WIDE(m, s, n, w) { m, s, n, 0, w },
+#include "gen/gen_abi_arity.inc"
+#undef ABI_ENTRY
+#undef ABI_CDECL
+#undef ABI_WIDE
+};
+
+// Forwarder modules: the sibling DLL exports the same symbols with the same
+// conventions, so the generated table (and therefore one ABI answer) covers
+// both. Mirrors the hand table's alias list further down.
+static const char* abi_module_alias(const char* mod) {
+    static const struct { const char* from; const char* to; } k_alias[] = {
+        {"kernelbase", "kernel32"}, {"winmmbase", "winmm"},
+        {"wsock32", "ws2_32"}, {"dstoragecore", "dstorage"},
+        {"sechost", "advapi32"}, {"d3d12core", "d3d12"},
+        {"shfolder", "shell32"}, {"dbgcore", "dbghelp"},
+        {"sspicli", "secur32"},
+    };
+    for (const auto& a : k_alias)
+        if (strcasecmp(a.from, mod) == 0) return a.to;
+    if (strncasecmp(mod, "api-ms-win-core-registry", 25) == 0) return "advapi32";
+    if (strncasecmp(mod, "api-ms-win-core-version", 24) == 0) return "version";
+    return mod;
+}
+
+// Case-insensitive on the module, exact on the symbol, with the generated
+// file sorted by the same key. Returns the argument count, or -1 when the
+// symbol is not in the generated table; *cdecl_out reports the convention.
+static int lookup_generated_abi(const char* module, const char* symbol,
+                                int* cdecl_out, unsigned* wide_out = nullptr) {
+    if (!module || !symbol) return -1;
+    char mod[64];
+    size_t n = strcspn(module, ".");
+    if (n == 0 || n >= sizeof(mod)) return -1;
+    memcpy(mod, module, n);
+    mod[n] = 0;
+    for (size_t i = 0; i <= n; ++i)
+        if (mod[i] >= 'A' && mod[i] <= 'Z') mod[i] = (char)(mod[i] - 'A' + 'a');
+    const char* canon = abi_module_alias(mod);
+    if (canon != mod) {
+        n = strlen(canon);
+        if (n >= sizeof(mod)) return -1;
+        memcpy(mod, canon, n + 1);
+    }
+    int lo = 0, hi = (int)(sizeof(k_gen_abi) / sizeof(k_gen_abi[0])) - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        int c = strcasecmp(k_gen_abi[mid].mod, mod);
+        if (c == 0) c = strcmp(k_gen_abi[mid].sym, symbol);
+        if (c == 0) {
+            if (cdecl_out) *cdecl_out = (int)k_gen_abi[mid].is_cdecl;
+            if (wide_out) *wide_out = k_gen_abi[mid].wide;
+            return k_gen_abi[mid].n;
+        }
+        if (c < 0) lo = mid + 1; else hi = mid - 1;
+    }
+    return -1;
+}
+
+// Wide mask for a call, memoised on the table's own string pointers: the trap
+// path runs per guest API call, and re-searching the table each time would be
+// a needless cost on hot imports like GetTickCount.
+static unsigned lookup_wide_mask(const char* module, const char* symbol) {
+    if (!module || !symbol) return 0;
+    static const char* c_mod[8];
+    static const char* c_sym[8];
+    static unsigned c_wide[8];
+    size_t slot = ((uintptr_t)module ^ ((uintptr_t)symbol >> 3)) & 7;
+    if (c_mod[slot] == module && c_sym[slot] == symbol) return c_wide[slot];
+    unsigned wide = 0;
+    int n = lookup_generated_abi(module, symbol, nullptr, &wide);
+    if (n < 0) wide = 0;
+    c_mod[slot] = module;
+    c_sym[slot] = symbol;
+    c_wide[slot] = wide;
+    return wide;
+}
+
+// Modules whose entire export surface is __cdecl: the caller cleans the
+// stack, so no pop is needed and no per-symbol entry can be mis-guessed.
+// Steamworks' S_API exports carry no __stdcall, and msvcrt is the C runtime.
+static int module_is_cdecl(const char* module) {
+    return mod_eq(module, "steam_api") || mod_eq(module, "steam_api64") ||
+           mod_eq(module, "msvcrt") || mod_eq(module, "msvcr70") ||
+           mod_eq(module, "msvcr71") || mod_eq(module, "msvcr80") ||
+           mod_eq(module, "msvcr90") || mod_eq(module, "msvcr100") ||
+           mod_eq(module, "msvcr110") || mod_eq(module, "msvcr120") ||
+           mod_eq(module, "vcruntime140") || mod_eq(module, "ucrtbase");
+}
+
 // ---- Argument count database for common Windows APIs ----
 // Maps "module!symbol" -> number of arguments (for __stdcall)
 static int lookup_arg_count(const char* module, const char* symbol) {
+    const char* module_in = module;  // before the alias rewrites below
     if (symbol) {
         const char* at = strrchr(symbol, '@');
         if (at && at > symbol && at[1] >= '0' && at[1] <= '9') {
@@ -578,12 +720,12 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         {"msvcrt","__CxxFrameHandler3",4},
         // d3d / dxgi
         {"d3d9","Direct3DCreate9",1},{"d3d9","Direct3DCreate9Ex",2},
-        {"d3d11","D3D11CreateDevice",7},{"d3d11","D3D11CreateDeviceAndSwapChain",12},
-        {"d3d12","D3D12CreateDevice",3},{"dxgi","CreateDXGIFactory",1},
-        {"dxgi","CreateDXGIFactory1",1},{"dxgi","CreateDXGIFactory2",3},
+        {"d3d11","D3D11CreateDevice",10},{"d3d11","D3D11CreateDeviceAndSwapChain",12},
+        {"d3d12","D3D12CreateDevice",3},{"dxgi","CreateDXGIFactory",2},
+        {"dxgi","CreateDXGIFactory1",2},{"dxgi","CreateDXGIFactory2",3},
         {"d3dcompiler_47","D3DCompile",10},{"d3dcompiler_47","D3DCompileFromFile",7},
         // input / audio
-        {"dinput8","DirectInput8Create",4},{"xinput1_3","XInputGetState",2},
+        {"dinput8","DirectInput8Create",5},{"xinput1_3","XInputGetState",2},
         {"xinput1_4","XInputGetState",2},{"dsound","DirectSoundCreate",3},
         {"dsound","DirectSoundCreate8",3},{"xaudio2_9","XAudio2Create",3},
         {"opengl32","wglGetProcAddress",1},{"opengl32","wglCreateContext",1},
@@ -843,7 +985,7 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         {"imm32","ImmSetCandidateWindow",2},
         {"imm32","ImmSetCompositionFontA",2},{"imm32","ImmSetCompositionFontW",2},
         {"imm32","ImmGetCompositionFontA",2},{"imm32","ImmGetCompositionFontW",2},
-        {"usp10","ScriptGetLogicalWidths",6},
+        {"usp10","ScriptGetLogicalWidths",7},
         {"usp10","ScriptFreeCache",1},
         {"usp10","ScriptItemize",7},
         {"usp10","ScriptLayout",4},
@@ -1111,7 +1253,7 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         {"gdi32","GetPaletteEntries",4},
         {"gdi32","SetPaletteEntries",4},
         {"gdi32","SetMapMode",2},
-        {"gdi32","AddFontResourceExW",4},
+        {"gdi32","AddFontResourceExW",3},
         {"gdi32","SwapBuffers",1},
         {"gdi32","GetOutlineTextMetricsW",3},
         {"gdi32","GetGlyphOutlineW",7},
@@ -1590,7 +1732,7 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         if (strcmp(symbol, "GetCharWidthW") == 0) return 4;
         if (strcmp(symbol, "GetCharABCWidthsFloatA") == 0) return 4;
         if (strcmp(symbol, "GetCharABCWidthsFloatW") == 0) return 4;
-        if (strcmp(symbol, "GetCharacterPlacementW") == 0) return 5;
+        if (strcmp(symbol, "GetCharacterPlacementW") == 0) return 6;
         if (strcmp(symbol, "TranslateCharsetInfo") == 0) return 3;
         if (strcmp(symbol, "IntersectClipRect") == 0) return 5;
         if (strcmp(symbol, "ExcludeClipRect") == 0) return 5;
@@ -1640,10 +1782,23 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         if (strcmp(symbol, "Oodle_SetErrorHandler") == 0) return 1;
     }
 
-    // Registry apiset aliases (registered from bridge_reg.cpp k_advapi32_fns)
+    // Registry apiset aliases (registered from bridge_reg.cpp k_advapi32_fns).
+    // Only answer when advapi32 knows the symbol; otherwise fall through to the
+    // generated table, which also folds the apiset onto advapi32.
     if (strncasecmp(module, "api-ms-win-core-registry-", 25) == 0) {
-        return lookup_arg_count("advapi32", symbol);
+        int n = lookup_arg_count("advapi32", symbol);
+        if (n >= 0) return n;
     }
+
+    // Generated table (Wine specs + bridge prototypes) answers every export
+    // the hand table above does not name. The hand table wins where it has an
+    // entry so a deliberate correction there is authoritative. The alias
+    // rewrites above may have folded the module onto a sibling (mfplat -> mf,
+    // winmmbase -> winmm), so try the import's own name too.
+    int gen = lookup_generated_abi(module, symbol, nullptr);
+    if (gen < 0 && module_in != module)
+        gen = lookup_generated_abi(module_in, symbol, nullptr);
+    if (gen >= 0) return gen;
 
     // Default: unknown, return -1 to indicate "use default"
     return -1;
@@ -1689,6 +1844,9 @@ static int sym_eq(const char* a, const char* b) { return strcmp(a, b) == 0; }
 // __cdecl / variadic exports: the CALLER cleans the stack, so the trap
 // dispatcher pops only the return address.
 static int lookup_cdecl(const char* module, const char* symbol) {
+    int gen_cdecl = 0;
+    if (lookup_generated_abi(module, symbol, &gen_cdecl) >= 0 && gen_cdecl) return 1;
+    if (module_is_cdecl(module)) return 1;
     if (mod_eq(module, "msvcrt") && (sym_eq(symbol, "_telli64") ||
         sym_eq(symbol, "_ultoa") || sym_eq(symbol, "strspn"))) return 1;
     static const char* k_cdecl[] = {
