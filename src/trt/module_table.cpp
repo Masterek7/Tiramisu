@@ -27,6 +27,7 @@ char lower_ascii(char c) {
 }
 
 bool name_eq(const char* a, const char* b) {
+  if (!a || !b) return a == b;
   size_t i = 0;
   for (; a[i] && b[i]; ++i)
     if (lower_ascii(a[i]) != lower_ascii(b[i])) return false;
@@ -192,7 +193,7 @@ bool is_overridable_module(const char* name) {
       "ucrtbase.dll", "vcruntime140.dll", "vcruntime140_1.dll",
       "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
       "combase.dll", "dwrite.dll", "d2d1.dll", "d3d10.dll", "d3d12.dll",
-      "dxgi.dll", "version.dll", "steam_api.dll", "steam_api64.dll",
+      "dxgi.dll", "steam_api.dll", "steam_api64.dll",
       "amd_ags_x64.dll", "amd_ags_x86.dll",
   };
   for (const char* no : kNoOverride)
@@ -209,24 +210,50 @@ void* try_native_override(const char* module, const char* symbol,
   if (strncmp(module, "api-ms-win-crt-", 15) == 0) module = "ucrtbase.dll";
   char host[1024];
   if (trt_runtime_find_dll(module, host, sizeof(host)) != 0) {
-    const char* dir = trt_runtime_search_dir();
-    if (!dir || !dir[0]) return nullptr;
-    size_t dl = strlen(dir);
-    while (dl > 0 && (dir[dl - 1] == '/' || dir[dl - 1] == '\\')) --dl;
-    if (dl == 0) return nullptr;
-    snprintf(host, sizeof(host), "%.*s/%s", (int)dl, dir, module);
-    FILE* f = fopen(host, "rb");
-    if (!f) {
-      char with_ext[1030];
-      if (snprintf(with_ext, sizeof(with_ext), "%s.dll", host) < (int)sizeof(with_ext)) {
-        f = fopen(with_ext, "rb");
-        if (f) {
-          memcpy(host, with_ext, strlen(with_ext) + 1);
+    bool found_via_vfs = false;
+    // Also check VFS Z:\<module> and D:\<module> (covers stacked mod overlays)
+    const char drives[2] = {'Z', 'D'};
+    for (int di = 0; di < 2; ++di) {
+      const char drv_c = drives[di];
+      u16 wguest[300] = {};
+      wguest[0] = (u16)(unsigned char)drv_c;
+      wguest[1] = ':';
+      wguest[2] = '\\';
+      size_t wi = 3;
+      for (size_t mi = 0; module[mi] && wi + 5 < 300; ++mi) {
+        wguest[wi++] = (u16)(unsigned char)module[mi];
+      }
+      wguest[wi] = 0;
+      char vcand[1024] = {};
+      if (trt_vfs_resolve_utf16(wguest, vcand, sizeof(vcand)) == 0 && vcand[0]) {
+        int is_dir = 0;
+        if (trt_vfs_stat(vcand, &is_dir, nullptr) == 0 && !is_dir) {
+          snprintf(host, sizeof(host), "%s", vcand);
+          found_via_vfs = true;
+          break;
         }
       }
     }
-    if (!f) return nullptr;
-    fclose(f);
+    if (!found_via_vfs) {
+      const char* dir = trt_runtime_search_dir();
+      if (!dir || !dir[0]) return nullptr;
+      size_t dl = strlen(dir);
+      while (dl > 0 && (dir[dl - 1] == '/' || dir[dl - 1] == '\\')) --dl;
+      if (dl == 0) return nullptr;
+      snprintf(host, sizeof(host), "%.*s/%s", (int)dl, dir, module);
+      FILE* f = fopen(host, "rb");
+      if (!f) {
+        char with_ext[1030];
+        if (snprintf(with_ext, sizeof(with_ext), "%s.dll", host) < (int)sizeof(with_ext)) {
+          f = fopen(with_ext, "rb");
+          if (f) {
+            memcpy(host, with_ext, strlen(with_ext) + 1);
+          }
+        }
+      }
+      if (!f) return nullptr;
+      fclose(f);
+    }
   }
 
   // already loaded? reuse the registry handle
@@ -442,6 +469,7 @@ const impl_override k_impl_classes[] = {
     // callback, and reports them back. Only the calls with nothing underneath
     // them stay named-silent (no device latency probe, no 3D provider).
     {"mss32.dll", "_AIL_allocate_sample_handle@4", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_digital_latency@4", TRT_IMPL_REAL},
     {"mss32.dll", "_AIL_init_sample@8", TRT_IMPL_REAL},
     {"mss32.dll", "_AIL_load_sample_buffer@16", TRT_IMPL_REAL},
     {"mss32.dll", "_AIL_mem_alloc_lock_info@12", TRT_IMPL_REAL},
@@ -487,6 +515,9 @@ const impl_override k_impl_classes[] = {
     // resolver resolves a URL to that same stream. Neither needs a decoder.
     {"mfplat.dll", "MFCreateFile", TRT_IMPL_REAL},
     {"mfplat.dll", "MFCreateSourceResolver", TRT_IMPL_REAL},
+    {"mfreadwrite.dll", "MFCreateSourceReaderFromURL", TRT_IMPL_REAL},
+    {"mfreadwrite.dll", "MFCreateSourceReaderFromByteStream", TRT_IMPL_REAL},
+    {"mfreadwrite.dll", "MFCreateSourceReaderFromMediaSource", TRT_IMPL_REAL},
     // .NET Framework and the Steam auth layer are honest surfaces only.
     // mscoree: CorExitProcess is REAL (clean guest quit); entry points stay
     // named-silent because there is no CLR on the console.
@@ -530,6 +561,9 @@ const impl_override k_impl_classes[] = {
     {"steam_api64.dll", "SteamAPI_IsSteamRunning", TRT_IMPL_REAL},
     {"steam_api64.dll", "SteamAPI_SetBreakpadAppID", TRT_IMPL_REAL},
     {"steam_api64.dll", "SteamAPI_SetMiniDumpComment", TRT_IMPL_REAL},
+    {"steam_api64.dll", "SteamAPI_SetTryCatchCallbacks", TRT_IMPL_REAL},
+    {"steam_api64.dll", "SteamAPI_UseBreakpadCrashHandler", TRT_IMPL_REAL},
+    {"steam_api64.dll", "SteamAPI_WriteMiniDump", TRT_IMPL_REAL},
     {"steam_api64.dll", "SteamGameServer_Init", TRT_IMPL_REAL},
     {"steam_api64.dll", "SteamGameServer_InitSafe", TRT_IMPL_REAL},
     {"steam_api64.dll", "SteamGameServer_Shutdown", TRT_IMPL_REAL},

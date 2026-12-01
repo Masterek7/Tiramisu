@@ -2,6 +2,62 @@
 
 Entries are appended as work lands; every claim points at a gate or a file.
 
+## 2026-12-01 — universal mod manager, real source-reader audio, ABI baseline emptied
+
+- **Universal per-game mod manager (`src/host/mod_manager.{h,cpp}`,
+  `src/host/mod_manager_vfs.cpp`, ~1580 lines).** Per-game root under
+  `<local_state>/mods/<game>/` (or `<game>/.tiramisu/mods`), `mods.ini` state
+  with named profiles (`default`, `vanilla`, custom), master toggle, priority
+  ordering (0..N-1), overlap conflict detection, `mod_mgr_sanitize_name`
+  rejecting `..`/separators, ZIP install through miniz with traversal
+  rejection and single-wrapper-folder stripping, and directory install for USB
+  imports. `mod_mgr_arm_vfs` clears prior overlays and stacks enabled mods onto
+  `Z:` (and `D:` for disc images) in priority order; `mod_mgr_collect_preload_dlls`
+  picks PE32/PE64-matching `.asi` and proxy `version.dll` plugins;
+  `mod_mgr_collect_mono_config` returns Mono search dirs, an optional Doorstop
+  preloader, and a VFS-resolved modded exe. Every mutation persists atomically.
+- **VFS overlay stacking (`src/trt/vfs.cpp`):** `MAX_MOD_OVERLAYS` 16 → 64; the
+  tombstone check became per-layer (`is_mod_layer_tombstoned_locked`) including
+  ancestor `.shim-removed` markers, so a higher-priority layer can delete a file
+  without hiding lower layers' unrelated files.
+- **Runtime module lookup honours the VFS (`src/trt/module_table.cpp`):**
+  `try_native_override` now resolves `Z:\<module>` / `D:\<module>` through
+  `trt_vfs_resolve_utf16` + `trt_vfs_stat` before the host search dir, so a mod
+  can override a shipped DLL; `version.dll` left the no-override list so the
+  proxy-DLL pattern works. `name_eq` is null-safe.
+- **Mono mod loading (`src/trt/mono_host.{h,cpp}`):** both doors (UWP and
+  Linux dlopen) install `mono_install_assembly_preload_hook` and build the
+  assembly path from the configured mod dirs plus `BepInEx/core`,
+  `BepInEx/plugins`, `MelonLoader`, `Mods`, `Mods/bin`; an optional preloader
+  assembly is loaded first with the `DOORSTOP_*` environment set. All new
+  imports (`mono_assembly_open`, `mono_assembly_name_get_name`,
+  `mono_install_assembly_preload_hook`) are resolved through the existing
+  `MONO_FN`/`RESOLVE` machinery, so a Mono build without them still starts.
+- **`IMFSourceReader` decodes real audio (`src/trt/bridge_mf.cpp`):** the
+  reader parses the container with `trt_decode_audio_buffer`, serves PCM
+  samples with a real `MF_PD_DURATION`, honours stream selection and seeking,
+  and reports EOS honestly for video-only sources. `MFCreateSourceReaderFromURL`,
+  `...FromByteStream` and `...FromMediaSource` moved to `TRT_IMPL_REAL`.
+- **Steam Breakpad surface (`src/trt/bridge_steam.cpp`):**
+  `SteamAPI_SetTryCatchCallbacks`, `SteamAPI_UseBreakpadCrashHandler` and
+  `SteamAPI_WriteMiniDump` keep real state, invoke the pre-dump callback, and
+  write a diagnostic dump to `C:\steam_minidump.txt` when `C:` is mounted.
+  `mss32!_AIL_digital_latency@4` reports the 20 ms mixer block it actually uses.
+- **x86 ABI catalogue (`tools/gen_abi_entries.py`, `gen_abi_arity.inc`,
+  `x86_bridge.cpp`):** 114 pinned entries added for `cryptui`, `dhcpcsvc`,
+  `directxmath`, `msvfw32`, `ncrypt`, `powrprof`, `shell32`, `xaudio2`,
+  `xinput` (incl. `xinput9_1_0` fallback) and `criware`; the Steam Breakpad
+  signatures were corrected from 1 to 6/3 arguments. `tests/abi-gaps.baseline`
+  is now empty, so the conformance suite enforces the whole catalogue.
+- **Thread-sanitizer fixes** in `bridge_fmod.cpp` (sound use-after-free),
+  `bridge_gdi.cpp` / `bridge_user32.cpp` (lock-order inversion between
+  `g_sel_mu` and `g_dc_mu`), and `bridge_kernel32.cpp` (deferred-fault scratch
+  pre-reservation).
+- **Gate:** `tools/build-test.sh` — 69 suites, `RESULT: ALL PASS`, exit 0
+  (`/tmp/tiramisu-gate10.log`), with `-Wall -Wextra -Werror` still on the
+  runtime precompile. Measured worklist: 9 → **3** gaps; `CSteamworks.dll`,
+  `UnityPlayer.dll` and `binkw32.dll` rows are now 100%.
+
 ## 2026-12-01 — zero-warning runtime, real Bink frame pacing, unrounded fps
 
 - **`src/trt/trt.h`:** `trt_named_fn::impl_class` got a default initializer

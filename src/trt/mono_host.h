@@ -80,6 +80,10 @@ typedef struct trt_mono_config {
                                 // runs; an unknown value fails the run
                                 // with TRT_ERR_MONO (fail-visible).
   void (*log)(const char* line);  // NULL = stderr with a "mono: " prefix
+  // Optional enabled mod search roots (highest priority first) + C# Doorstop/BepInEx preloader.
+  const char* const* mod_dirs;
+  int mod_dir_count;
+  const char* preloader_assembly;
 } trt_mono_config;
 
 // Returns 1 if the PE file image has a CLR (COM descriptor) directory —

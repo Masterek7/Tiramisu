@@ -33,6 +33,10 @@ not a guess. Rows are removed only when verified fixed on-device or in the gate.
   structured `docs/proof/<name>/proof.json` format.
 
 ## Recently added (this session)
+- **x86 ABI conformance (`tests/abi-gaps.baseline` -> 0 gaps)** — pinned signatures across `cryptui`, `dhcpcsvc`, `directxmath`, `msvfw32`, `ncrypt`, `powrprof`, `shell32`, `xaudio2`, `xinput`, `comctl32`, and `criware`, plus corrected `steam_api` Breakpad/MiniDump arities (`x86_bridge.cpp`).
+- **Universal Xbox Mod Manager (`src/host/mod_manager.{h,cpp}`, `mod_manager_vfs.cpp`, `webxfer.cpp`, `web_upload_page.h`, `ui.cpp`, `main.cpp`)** — vanilla-safe per-game mod storage with multi-mod stacking (`MAX_MOD_OVERLAYS=64`) across `Z:` and disc `D:`, `.shim-removed` tombstones, priority ordering + overlap conflict detection, named profiles (`default`/`vanilla`/custom), ZIP & chunked large-ZIP LAN upload, USB `.zip`/folder mod import, Unreal `~mods` auto-mapping, PE64/PE32 `.asi` + proxy `version.dll` loading, and Mono/Doorstop assembly preload hooks (`src/trt/mono_host.cpp`).
+- **Media Foundation Audio & Steam Breakpad (`src/trt/bridge_mf.cpp`, `bridge_steam.cpp`)** — `IMFSourceReader` decodes audio buffers to PCM `IMFSample`s with real `MF_PD_DURATION` and seeking; `SteamAPI_SetTryCatchCallbacks` / `UseBreakpadCrashHandler` / `WriteMiniDump` store Breakpad state and invoke callbacks / dump logs.
+- **TSan fixes (`bridge_fmod.cpp`, `bridge_gdi.cpp`, `bridge_user32.cpp`, `bridge_kernel32.cpp`)** — fixed FMOD `CreateSound` use-after-free, GDI/User32 `g_sel_mu`/`g_dc_mu` deadlock order inversion, and deferred fault scratch pre-reservation.
 - **DirectStorage (dstorage.dll / dstoragecore.dll)** — real COM `IDStorageFactory` / `IDStorageFile` / `IDStorageQueue1` / `IDStorageStatusArray` async background I/O worker (`src/trt/bridge_dstorage.cpp`). The offline middleware gate verifies an asynchronous uncompressed file-to-memory read; unsupported destination types return `E_NOTIMPL`. Verify queue shutdown, cancellation, and a real game's streaming requests on Xbox before claiming coverage beyond the offline case.
 - **Audio codecs & middleware (`src/trt/audio_codecs.cpp`, `bridge_fmod.cpp`, `bridge_fmod_studio.cpp`, `bridge_wwise.cpp`, `bridge_miles.cpp`)** — FMOD FADPCM (140-byte 4-bit ADPCM frames), WAV/FSB5/Wwise/Xbox IMA-ADPCM (`0x0002`/`0x0011`/`0x0069`), FSB5 PCM8/16/24/32/Float/MP3/FADPCM decode, Wwise `.bnk` (`BKHD`/`DIDX`/`DATA`/`HIRC` including `RanSeqCntr`/`SwitchCntr`/`ActorMixer` containers + RTPC/bus volume scaling + `.wem` PCM/ADPCM/embedded-Ogg Vorbis decode), and Miles Sound System per-handle WAV/MP3/Ogg PCM submission to the host mixer are now live and unit-tested.
 - **Bink 2 video (`bink2w64.dll` / `binkw64.dll` / `bink2w32.dll` / `binkw32.dll`)** — built-in per-handle frame progression (`BinkDoFrame` / `BinkNextFrame` / `BinkGoto` + clean black buffer clear in `BinkCopyToBuffer`) prevents cutscene loops from soft-locking when native Bink DLLs are absent. Proprietary Bink video decode itself remains unavailable.
@@ -156,8 +160,6 @@ not a guess. Rows are removed only when verified fixed on-device or in the gate.
 ## Host / tooling
 
 - **VCLibs dependency path (Windows) unverified** in `console.py install`.
-- **Full `build-test.sh` gate** must complete; last run was interrupted by a
-  concurrent sibling run. Re-run after that finishes.
 - **Crash reporting** — local crash bundles implemented and gated (`crash_report_write`, dashboard bundle export); network POST is plan-only until a maintainer endpoint is set up (see `docs/crash-reporting-plan.md`).
 
 ## Honesty contract

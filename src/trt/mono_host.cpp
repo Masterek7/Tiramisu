@@ -27,7 +27,17 @@
 #include <cstdio>
 #include <csignal>  // SIGABRT handler (.126 diagnostic)
 #include <cstring>
+#include <string>
 #include <vector>
+
+#ifdef _WIN32
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#else
+#  include <sys/stat.h>
+#endif
 
 namespace {
 
@@ -53,6 +63,65 @@ int fail(const char* detail) {
 }
 
 // ---- PE parsing helpers (platform-independent) ----
+// Shared mod assembly search dir builder for UWP and Linux Mono hosts.
+static std::vector<std::string> g_mono_mod_search_dirs;
+
+bool mono_file_readable(const std::string& p) {
+#ifdef _WIN32
+  const DWORD a = GetFileAttributesA(p.c_str());
+  return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+#else
+  struct stat st{};
+  return stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+#endif
+}
+
+bool mono_dir_exists(const std::string& p) {
+#ifdef _WIN32
+  const DWORD a = GetFileAttributesA(p.c_str());
+  return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) != 0;
+#else
+  struct stat st{};
+  return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+#endif
+}
+
+void build_mono_mod_search_dirs(const trt_mono_config* cfg,
+                                std::string* joined_out,
+                                char sep_char) {
+  g_mono_mod_search_dirs.clear();
+  if (!cfg || !cfg->mod_dirs || cfg->mod_dir_count <= 0) return;
+  static const char* const k_sub[] = {
+    "", "/BepInEx/core", "/BepInEx/plugins", "/MelonLoader", "/Mods", "/Mods/bin"
+  };
+  for (int i = 0; i < cfg->mod_dir_count; ++i) {
+    if (!cfg->mod_dirs[i] || !cfg->mod_dirs[i][0]) continue;
+    std::string base = cfg->mod_dirs[i];
+    for (const char* s : k_sub) {
+      std::string d = base + s;
+      for (char& ch : d) {
+#ifdef _WIN32
+        if (ch == '/') ch = '\\';
+#else
+        if (ch == '\\') ch = '/';
+#endif
+      }
+      if (!mono_dir_exists(d)) continue;
+      bool dup = false;
+      for (const auto& ex : g_mono_mod_search_dirs) {
+        if (ex == d) { dup = true; break; }
+      }
+      if (!dup) {
+        if (joined_out) {
+          if (!joined_out->empty()) joined_out->push_back(sep_char);
+          *joined_out += d;
+        }
+        g_mono_mod_search_dirs.push_back(std::move(d));
+      }
+    }
+  }
+}
+
 u16 rd16(const u8* p) {
   return (u16)((u16)p[0] | ((u16)p[1] << 8));
 }
@@ -337,6 +406,38 @@ void assembly_load_hook_uwp(MonoAssembly* assembly, void* user_data) {
   }
 }
 
+MonoAssembly* mod_assembly_preload_uwp(MonoAssemblyName* aname,
+                                       char** assemblies_path,
+                                       void* user_data) {
+  (void)assemblies_path;
+  (void)user_data;
+  static thread_local bool s_in_hook = false;
+  if (s_in_hook || !aname || g_mono_mod_search_dirs.empty()) return nullptr;
+  const char* nm = mono_assembly_name_get_name(aname);
+  if (!nm || !nm[0]) return nullptr;
+  s_in_hook = true;
+  MonoAssembly* res = nullptr;
+  for (const auto& dir : g_mono_mod_search_dirs) {
+    for (const char* ext : {".dll", ".exe"}) {
+      std::string cand = dir + "\\" + nm + ext;
+      if (mono_file_readable(cand)) {
+        MonoImageOpenStatus st = MONO_IMAGE_OK;
+        res = mono_assembly_open(cand.c_str(), &st);
+        if (res) {
+          char line[512];
+          std::snprintf(line, sizeof(line), "mono mod override: %s -> %s",
+                        nm, cand.c_str());
+          mono_log(line);
+          s_in_hook = false;
+          return res;
+        }
+      }
+    }
+  }
+  s_in_hook = false;
+  return nullptr;
+}
+
 // UTF-16 -> UTF-8 (for the path from GetModuleFileNameW). The buffer is
 // always NUL-terminated; returns false on overflow or conversion error.
 bool utf16_to_utf8(const wchar_t* wide, char* out, size_t out_cap) {
@@ -488,10 +589,20 @@ extern "C" int trt_mono_run(const trt_mono_config* cfg,
   // because its compiled-in default, /etc, is already right.)
   mono_set_dirs(framework_dir, config_dir);
   mono_config_parse(nullptr);
-  if (cfg->assemblies_path && cfg->assemblies_path[0])
-    mono_set_assemblies_path(cfg->assemblies_path);
-  else if (default_assemblies_path())
-    mono_set_assemblies_path(g_default_assemblies_path);
+  {
+    std::string combined_asm_path;
+    build_mono_mod_search_dirs(cfg, &combined_asm_path, ';');
+    const char* base_asm = (cfg->assemblies_path && cfg->assemblies_path[0])
+        ? cfg->assemblies_path
+        : default_assemblies_path();
+    if (base_asm && base_asm[0]) {
+      if (!combined_asm_path.empty()) combined_asm_path.push_back(';');
+      combined_asm_path += base_asm;
+    }
+    if (!combined_asm_path.empty()) {
+      mono_set_assemblies_path(combined_asm_path.c_str());
+    }
+  }
   {
     char line[2300];
     std::snprintf(line, sizeof(line), "mono dirs: framework=%s config=%s",
@@ -550,6 +661,7 @@ extern "C" int trt_mono_run(const trt_mono_config* cfg,
   g_hook_dllmaps_uwp = cfg->dllmaps;
   g_hook_dllmap_count_uwp = cfg->dllmap_count;
   mono_install_assembly_load_hook(assembly_load_hook_uwp, nullptr);
+  mono_install_assembly_preload_hook(mod_assembly_preload_uwp, nullptr);
 
   {
     char line[700];
@@ -672,6 +784,30 @@ extern "C" int trt_mono_run(const trt_mono_config* cfg,
     std::snprintf(line, sizeof(line), "domain base dir: %s%s", game_dir,
                   has_config ? " (exe .config applied)" : "");
     mono_log(line);
+  }
+
+  if (cfg->preloader_assembly && cfg->preloader_assembly[0] &&
+      mono_file_readable(cfg->preloader_assembly)) {
+    wchar_t w_proc[1024] = {};
+    wchar_t w_dll[1024] = {};
+    if (MultiByteToWideChar(CP_UTF8, 0, cfg->exe_path, -1, w_proc, 1024) > 0) {
+      SetEnvironmentVariableW(L"DOORSTOP_PROCESS_PATH", w_proc);
+    }
+    if (MultiByteToWideChar(CP_UTF8, 0, cfg->preloader_assembly, -1, w_dll, 1024) > 0) {
+      SetEnvironmentVariableW(L"DOORSTOP_INVOKE_DLL_PATH", w_dll);
+    }
+    SetEnvironmentVariableW(L"DOORSTOP_ENABLED", L"TRUE");
+    MonoAssembly* pre = mono_domain_assembly_open(domain, cfg->preloader_assembly);
+    if (pre) {
+      char line[768];
+      std::snprintf(line, sizeof(line), "mono mod preloader loaded: %s",
+                    cfg->preloader_assembly);
+      mono_log(line);
+      char* pre_argv[1] = {const_cast<char*>(cfg->exe_path)};
+      mono_jit_exec(domain, pre, 1, pre_argv);
+    } else {
+      mono_log("mono mod preloader failed to open (continuing to main assembly)");
+    }
   }
 
   trt_trace("TRACE assembly open enter");
@@ -822,6 +958,9 @@ struct MonoApi {
   MONO_FN(mono_jit_cleanup);
   MONO_FN(mono_domain_set_config);
   MONO_FN(mono_install_assembly_load_hook);
+  MONO_FN(mono_install_assembly_preload_hook);
+  MONO_FN(mono_assembly_open);
+  MONO_FN(mono_assembly_name_get_name);
   MONO_FN(mono_domain_assembly_open);
   MONO_FN(mono_assembly_get_image);
   MONO_FN(mono_jit_exec);
@@ -849,6 +988,37 @@ void assembly_load_hook(MonoAssembly* assembly, void* user_data) {
     g_mono.p_mono_dllmap_insert(image, g_hook_dllmaps[i].module, nullptr,
                                 g_hook_dllmaps[i].target, nullptr);
   }
+}
+
+MonoAssembly* mod_assembly_preload_linux(MonoAssemblyName* aname,
+                                         char** assemblies_path,
+                                         void* user_data) {
+  (void)assemblies_path;
+  (void)user_data;
+  static thread_local bool s_in_hook = false;
+  if (s_in_hook || !aname || g_mono_mod_search_dirs.empty()) return nullptr;
+  const char* nm = g_mono.p_mono_assembly_name_get_name(aname);
+  if (!nm || !nm[0]) return nullptr;
+  s_in_hook = true;
+  for (const auto& dir : g_mono_mod_search_dirs) {
+    for (const char* ext : {".dll", ".exe"}) {
+      std::string cand = dir + "/" + nm + ext;
+      if (mono_file_readable(cand)) {
+        MonoImageOpenStatus st = MONO_IMAGE_OK;
+        MonoAssembly* res = g_mono.p_mono_assembly_open(cand.c_str(), &st);
+        if (res) {
+          char line[512];
+          std::snprintf(line, sizeof(line), "mono mod override: %s -> %s",
+                        nm, cand.c_str());
+          mono_log(line);
+          s_in_hook = false;
+          return res;
+        }
+      }
+    }
+  }
+  s_in_hook = false;
+  return nullptr;
 }
 
 bool load_libmono(const char* explicit_path, char* detail, size_t detail_cap) {
@@ -893,6 +1063,9 @@ bool resolve_api(char* detail, size_t detail_cap) {
   RESOLVE(api, mono_jit_cleanup);
   RESOLVE(api, mono_domain_set_config);
   RESOLVE(api, mono_install_assembly_load_hook);
+  RESOLVE(api, mono_install_assembly_preload_hook);
+  RESOLVE(api, mono_assembly_open);
+  RESOLVE(api, mono_assembly_name_get_name);
   RESOLVE(api, mono_domain_assembly_open);
   RESOLVE(api, mono_assembly_get_image);
   RESOLVE(api, mono_jit_exec);
@@ -949,8 +1122,17 @@ extern "C" int trt_mono_run(const trt_mono_config* cfg,
                       cfg->config_dir ? cfg->config_dir : "/etc");
   // Offline callers (build-test's Celeste gate) pass third_party/fna/out
   // explicitly; the console host goes through the _WIN32 path above.
-  if (cfg->assemblies_path && cfg->assemblies_path[0])
-    api.p_mono_set_assemblies_path(cfg->assemblies_path);
+  {
+    std::string combined_asm_path;
+    build_mono_mod_search_dirs(cfg, &combined_asm_path, ':');
+    if (cfg->assemblies_path && cfg->assemblies_path[0]) {
+      if (!combined_asm_path.empty()) combined_asm_path.push_back(':');
+      combined_asm_path += cfg->assemblies_path;
+    }
+    if (!combined_asm_path.empty()) {
+      api.p_mono_set_assemblies_path(combined_asm_path.c_str());
+    }
+  }
 
   // Interpreter mode (no JIT) must be selected before mono_jit_init.
   // JIT is the default: it is what the Path B spike proved.
@@ -967,6 +1149,7 @@ extern "C" int trt_mono_run(const trt_mono_config* cfg,
   g_hook_dllmaps = cfg->dllmaps;
   g_hook_dllmap_count = cfg->dllmap_count;
   api.p_mono_install_assembly_load_hook(assembly_load_hook, nullptr);
+  api.p_mono_install_assembly_preload_hook(mod_assembly_preload_linux, nullptr);
 
   {
     char line[700];
@@ -1023,6 +1206,24 @@ extern "C" int trt_mono_run(const trt_mono_config* cfg,
     std::snprintf(line, sizeof(line), "domain base dir: %s%s", game_dir,
                   has_config ? " (exe .config applied)" : "");
     mono_log(line);
+  }
+
+  if (cfg->preloader_assembly && cfg->preloader_assembly[0] &&
+      mono_file_readable(cfg->preloader_assembly)) {
+    ::setenv("DOORSTOP_ENABLED", "TRUE", 1);
+    ::setenv("DOORSTOP_PROCESS_PATH", cfg->exe_path, 1);
+    ::setenv("DOORSTOP_INVOKE_DLL_PATH", cfg->preloader_assembly, 1);
+    MonoAssembly* pre = api.p_mono_domain_assembly_open(domain, cfg->preloader_assembly);
+    if (pre) {
+      char line[768];
+      std::snprintf(line, sizeof(line), "mono mod preloader loaded: %s",
+                    cfg->preloader_assembly);
+      mono_log(line);
+      char* pre_argv[1] = {const_cast<char*>(cfg->exe_path)};
+      api.p_mono_jit_exec(domain, pre, 1, pre_argv);
+    } else {
+      mono_log("mono mod preloader failed to open (continuing to main assembly)");
+    }
   }
 
   MonoAssembly* assembly =

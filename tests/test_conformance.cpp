@@ -39,9 +39,10 @@ int be_protect(void* base, size_t bytes, unsigned prot) {
 void be_release(void* base, size_t bytes) { (void)bytes; free(base); }
 void be_log(const char* line) { (void)line; }
 
-std::set<std::string> load_lines(const char* path) {
+std::set<std::string> load_lines(const char* path, bool* exists_out) {
   std::set<std::string> out;
   FILE* f = fopen(path, "rb");
+  if (exists_out) *exists_out = (f != nullptr);
   if (!f) return out;
   char line[320];
   while (fgets(line, sizeof(line), f)) {
@@ -118,9 +119,10 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  const std::set<std::string> baseline = load_lines(baseline_path);
-  if (baseline.empty()) {
-    printf("CONFORMANCE FAIL: %s missing or empty; run --write-baseline once\n",
+  bool baseline_exists = false;
+  const std::set<std::string> baseline = load_lines(baseline_path, &baseline_exists);
+  if (!baseline_exists) {
+    printf("CONFORMANCE FAIL: %s missing; run --write-baseline once\n",
            baseline_path);
     return 1;
   }

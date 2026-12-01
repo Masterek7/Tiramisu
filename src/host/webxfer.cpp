@@ -24,6 +24,7 @@
 #include "web_controls_page.h"
 #include "host_log.h"
 #include "settings.h"
+#include "mod_manager.h"
 #ifdef TIRAMISU_UWP_HOST
   #include "cover_art.h"
   #include "../trt/bridge_d3d.h"
@@ -1265,6 +1266,8 @@ std::string games_json() {
       }
       if (!first) j += ",";
       first = false;
+      mod_game_state mstate;
+      mod_mgr_load_state(g_local_state_dir, gdir, d.name, &mstate);
       j += "{\"name\":\"" + json_escape(d.name) + "\",\"exe\":\"" +
            json_escape(exe) + "\",\"appid\":\"" + json_escape(appid) +
            "\",\"args\":\"" + json_escape(args) + "\",\"input\":\"" +
@@ -1276,6 +1279,9 @@ std::string games_json() {
            ",\"fs\":\"" + json_escape(root.fs) + "\"" +
            ",\"usb_id\":\"" + json_escape(usb_id) + "\"" +
            ",\"installed_internal\":" + (is_int ? "true" : "false") +
+           ",\"mod_enabled_count\":" + std::to_string(mstate.enabled_count()) +
+           ",\"mod_total_count\":" + std::to_string(mstate.mods.size()) +
+           ",\"mod_profile\":\"" + json_escape(mstate.active_profile) + "\"" +
            ",\"win32_readable\":true,\"playable_direct\":true,\"exes\":[";
       for (size_t i = 0; i < exes.size(); ++i) {
         if (i) j += ",";
@@ -1570,9 +1576,11 @@ struct chunk_upload_session {
   std::string meta_path;
   std::string final_path;
   std::string game;
+  std::string mod_name;
   std::string fname;
   uint64_t total_size = 0;
   bool is_zip = false;
+  bool is_mod_zip = false;
   bool is_batch = false;
   std::map<uint64_t, uint64_t> ranges;  // offset -> length written
   uint64_t unique_bytes = 0;
@@ -3052,6 +3060,232 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
             saved ? "Saved. Settings apply on the next launch." : "Could not write game settings");
     return false;
   }
+  if (url_path.rfind("/api/mods/", 0) == 0) {
+    const std::string tail = url_path.substr(10);
+    const size_t sl = tail.find('/');
+    const std::string raw_game = url_decode(sl == std::string::npos ? tail : tail.substr(0, sl), false);
+    const std::string sub_raw = (sl == std::string::npos) ? std::string() : tail.substr(sl + 1);
+    std::string name;
+    if (!sanitize_game_name(raw_game, &name)) {
+      respond(s, "400 Bad Request", "text/plain", "invalid game name");
+      return false;
+    }
+    const std::string gdir = find_game_dir(name);
+    if (strcmp(method, "GET") == 0 && sub_raw.empty()) {
+      mod_game_state st;
+      mod_mgr_load_state(g_local_state_dir, gdir, name, &st);
+      respond(s, "200 OK", "application/json", mod_mgr_state_to_json(st));
+      return false;
+    }
+    if ((strcmp(method, "POST") == 0 || strcmp(method, "PUT") == 0) &&
+        sub_raw == "upload-zip") {
+      std::string mod_name;
+      if (!mod_mgr_sanitize_name(url_decode(query_param(query, "mod"), false), &mod_name) ||
+          is_chunked || content_len == 0) {
+        respond(s, "400 Bad Request", "text/plain", "missing or invalid mod zip upload");
+        return false;
+      }
+      set_upload_timeout(s);
+      if (expect_100) send_all(s, "HTTP/1.1 100 Continue\r\n\r\n", 25);
+      const std::string sep(1, XFER_SEP);
+      const std::string tmp = g_incoming + sep + "mod_" + name + "_" + mod_name + ".zip";
+      mkdirs(g_incoming);
+      g_upload_total = content_len;
+      g_upload_done = 0;
+      set_upload_label(mod_name);
+      const bool got_ok = stream_to_file(s, pre, pre_len, tmp.c_str(), content_len);
+      g_upload_total = 0;
+      g_upload_done = 0;
+      set_upload_label("");
+      if (!got_ok) {
+        remove(tmp.c_str());
+        respond(s, "500 Server Error", "text/plain", "incomplete zip upload");
+        return false;
+      }
+      std::string note;
+      const bool inst_ok = mod_mgr_install_zip(g_local_state_dir, gdir, name, mod_name, tmp, &note);
+      remove(tmp.c_str());
+      if (!inst_ok) {
+        respond(s, "400 Bad Request", "application/json",
+                "{\"ok\":false,\"error\":\"" + json_escape(note) + "\"}");
+        return false;
+      }
+      mod_game_state st;
+      mod_mgr_load_state(g_local_state_dir, gdir, name, &st);
+      respond(s, "200 OK", "application/json",
+              "{\"ok\":true,\"note\":\"" + json_escape(note) +
+              "\",\"state\":" + mod_mgr_state_to_json(st) + "}");
+      return false;
+    }
+    if ((strcmp(method, "POST") == 0 || strcmp(method, "PUT") == 0) &&
+        sub_raw == "upload") {
+      std::string mod_name, rel;
+      if (!mod_mgr_sanitize_name(url_decode(query_param(query, "mod"), false), &mod_name) ||
+          !sanitize_rel_path(url_decode(query_param(query, "rel"), false), XFER_SEP, &rel) ||
+          is_chunked) {
+        respond(s, "400 Bad Request", "text/plain", "invalid mod or rel path");
+        return false;
+      }
+      const std::string mod_dir = mod_mgr_ensure_mod_dir(g_local_state_dir, gdir, name, mod_name);
+      if (mod_dir.empty()) {
+        respond(s, "500 Server Error", "text/plain", "could not create mod directory");
+        return false;
+      }
+      set_upload_timeout(s);
+      if (expect_100) send_all(s, "HTTP/1.1 100 Continue\r\n\r\n", 25);
+      const std::string sep(1, XFER_SEP);
+      const std::string out_path = mod_dir + sep + rel;
+      const size_t slp = out_path.rfind(XFER_SEP);
+      if (slp != std::string::npos) mkdirs(out_path.substr(0, slp));
+      uint64_t got = 0;
+      if (!replace_uploaded_file(s, pre, pre_len, out_path, false, content_len, &got)) {
+        respond(s, "500 Server Error", "text/plain", "incomplete mod file");
+        return false;
+      }
+      char okj[96];
+      snprintf(okj, sizeof(okj), "{\"ok\":true,\"size\":%llu}", (unsigned long long)got);
+      respond(s, "200 OK", "application/json", okj);
+      return false;
+    }
+    if (strcmp(method, "POST") == 0 && sub_raw == "toggle") {
+      std::string body;
+      if (content_len > 64 * 1024 || is_chunked ||
+          !recv_exact_all(s, pre, pre_len, content_len, &body)) {
+        respond(s, "400 Bad Request", "text/plain", "bad body");
+        return false;
+      }
+      std::string mod_v, en_v;
+      parse_json_str_field(body, "mod", &mod_v);
+      bool has_en = parse_json_str_field(body, "enabled", &en_v);
+      bool en_bool = true;
+      if (has_en) {
+        en_bool = (en_v != "0" && xfer_lower(en_v) != "false" && xfer_lower(en_v) != "off");
+      } else if (body.find("\"enabled\":false") != std::string::npos ||
+                 body.find("\"enabled\": false") != std::string::npos) {
+        en_bool = false;
+      }
+      bool ok = mod_v.empty()
+          ? mod_mgr_toggle_master(g_local_state_dir, gdir, name, en_bool)
+          : mod_mgr_toggle_mod(g_local_state_dir, gdir, name, mod_v, en_bool);
+      mod_game_state st;
+      mod_mgr_load_state(g_local_state_dir, gdir, name, &st);
+      respond(s, ok ? "200 OK" : "404 Not Found", "application/json", mod_mgr_state_to_json(st));
+      return false;
+    }
+    if (strcmp(method, "POST") == 0 && sub_raw == "reorder") {
+      std::string body;
+      if (content_len > 64 * 1024 || is_chunked ||
+          !recv_exact_all(s, pre, pre_len, content_len, &body)) {
+        respond(s, "400 Bad Request", "text/plain", "bad body");
+        return false;
+      }
+      std::string mod_v, dir_v, order_v;
+      parse_json_str_field(body, "mod", &mod_v);
+      parse_json_str_field(body, "dir", &dir_v);
+      bool ok = false;
+      if (parse_json_str_field(body, "order", &order_v)) {
+        std::vector<std::string> names;
+        size_t pos = 0;
+        while (pos < order_v.size()) {
+          size_t nl = order_v.find('\n', pos);
+          if (nl == std::string::npos) nl = order_v.size();
+          std::string item = trim_ws(order_v.substr(pos, nl - pos));
+          if (!item.empty()) names.push_back(item);
+          pos = nl + 1;
+        }
+        ok = mod_mgr_reorder_mods(g_local_state_dir, gdir, name, names);
+      } else if (!mod_v.empty()) {
+        int delta = (xfer_lower(dir_v) == "down" || dir_v == "-1") ? -1 : 1;
+        ok = mod_mgr_move_mod(g_local_state_dir, gdir, name, mod_v, delta);
+      }
+      mod_game_state st;
+      mod_mgr_load_state(g_local_state_dir, gdir, name, &st);
+      respond(s, ok ? "200 OK" : "400 Bad Request", "application/json", mod_mgr_state_to_json(st));
+      return false;
+    }
+    if (strcmp(method, "POST") == 0 && sub_raw == "profile") {
+      std::string body;
+      if (content_len > 64 * 1024 || is_chunked ||
+          !recv_exact_all(s, pre, pre_len, content_len, &body)) {
+        respond(s, "400 Bad Request", "text/plain", "bad body");
+        return false;
+      }
+      std::string prof_v;
+      if (!parse_json_str_field(body, "profile", &prof_v) ||
+          !mod_mgr_set_profile(g_local_state_dir, gdir, name, prof_v)) {
+        respond(s, "400 Bad Request", "text/plain", "invalid profile name");
+        return false;
+      }
+      mod_game_state st;
+      mod_mgr_load_state(g_local_state_dir, gdir, name, &st);
+      respond(s, "200 OK", "application/json", mod_mgr_state_to_json(st));
+      return false;
+    }
+    if (strcmp(method, "POST") == 0 && sub_raw == "install-usb") {
+      std::string body;
+      if (content_len == 0 || content_len > 16384 ||
+          !recv_exact_all(s, pre, pre_len, content_len, &body)) {
+        respond(s, "400 Bad Request", "text/plain", "invalid usb mod install request");
+        return false;
+      }
+      std::string item_id, custom_mod;
+      if (!parse_json_str_field(body, "id", &item_id) || item_id.empty()) {
+        respond(s, "400 Bad Request", "text/plain", "missing USB item id");
+        return false;
+      }
+      parse_json_str_field(body, "mod", &custom_mod);
+      webxfer_usb_item found{};
+      bool has_item = false;
+      {
+        std::lock_guard<std::mutex> lock(g_external_storage_mu);
+        for (const auto& vol : g_external_storage) {
+          for (const auto& it : vol.items) {
+            if (it.id == item_id) { found = it; has_item = true; break; }
+          }
+          if (has_item) break;
+        }
+      }
+      if (!has_item || !found.win32_readable || found.path.empty()) {
+        respond(s, "404 Not Found", "text/plain", "USB item not directly readable");
+        return false;
+      }
+      std::string mod_name;
+      std::string raw_mod = trim_ws(custom_mod).empty() ? found.name : custom_mod;
+      if (raw_mod.size() > 4 && xfer_ieq(raw_mod.substr(raw_mod.size() - 4), ".zip")) {
+        raw_mod = raw_mod.substr(0, raw_mod.size() - 4);
+      }
+      if (!mod_mgr_sanitize_name(raw_mod, &mod_name)) {
+        respond(s, "400 Bad Request", "text/plain", "invalid mod name");
+        return false;
+      }
+      std::string note;
+      bool inst_ok = false;
+      if (found.kind == "zip") {
+        inst_ok = mod_mgr_install_zip(g_local_state_dir, gdir, name, mod_name, found.path, &note);
+      } else if (found.kind == "folder") {
+        inst_ok = mod_mgr_install_dir(g_local_state_dir, gdir, name, mod_name, found.path, &note);
+      } else {
+        note = "only .zip or folder USB items can be installed as mods";
+      }
+      mod_game_state st;
+      mod_mgr_load_state(g_local_state_dir, gdir, name, &st);
+      respond(s, inst_ok ? "200 OK" : "400 Bad Request", "application/json",
+              std::string("{\"ok\":") + (inst_ok ? "true" : "false") +
+              ",\"note\":\"" + json_escape(note) +
+              "\",\"state\":" + mod_mgr_state_to_json(st) + "}");
+      return false;
+    }
+    if (strcmp(method, "DELETE") == 0 && !sub_raw.empty()) {
+      const std::string mod_name = url_decode(sub_raw, false);
+      const bool ok = mod_mgr_delete_mod(g_local_state_dir, gdir, name, mod_name);
+      mod_game_state st;
+      mod_mgr_load_state(g_local_state_dir, gdir, name, &st);
+      respond(s, ok ? "200 OK" : "404 Not Found", "application/json", mod_mgr_state_to_json(st));
+      return false;
+    }
+    respond(s, "404 Not Found", "text/plain", "unknown mod route");
+    return false;
+  }
   if (strcmp(method, "POST") == 0 && url_path.rfind("/api/config/", 0) == 0) {
     std::string name;
     if (!sanitize_game_name(url_decode(url_path.substr(12), false), &name)) {
@@ -3148,6 +3382,7 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
     const std::string name_raw = query_param(query, "name");
     const std::string game_raw = query_param(query, "game");
     const std::string rel_raw = query_param(query, "rel");
+    const std::string mod_raw = url_decode(query_param(query, "mod"), false);
     const bool is_batch = (query_param(query, "batch") == "1");
     const std::string sep(1, XFER_SEP);
 
@@ -3157,7 +3392,26 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
     sess.created_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
 
-    if (!name_raw.empty()) {
+    if (!game_raw.empty() && !mod_raw.empty()) {
+      if (!sanitize_game_name(game_raw, &sess.game) ||
+          !mod_mgr_sanitize_name(mod_raw, &sess.mod_name)) {
+        respond(s, "400 Bad Request", "text/plain", "invalid game or mod name");
+        return false;
+      }
+      sess.is_zip = true;
+      sess.is_mod_zip = true;
+      sess.fname = sess.mod_name + ".zip";
+      const std::string fp = webxfer_detail::resume_fingerprint_hex(
+          "modzip:" + sess.game, xfer_lower(sess.mod_name), total_size);
+      sess.id = "r_" + fp;
+      mkdirs(g_incoming);
+      sess.staged_path = g_incoming + sep + ".tiramisu-resume-" + fp + ".part";
+      sess.meta_path = g_incoming + sep + ".tiramisu-resume-" + fp + ".meta";
+      sess.final_path = g_games_dir + sep + sess.game;
+      g_upload_total = total_size;
+      g_upload_done = 0;
+      set_upload_label(sess.fname);
+    } else if (!name_raw.empty()) {
       std::string fname = name_raw;
       for (auto& c : fname) if (c == '/' || c == '\\' || c == ':') c = '_';
       if (fname.find("..") != std::string::npos || fname.empty() ||
@@ -3328,6 +3582,24 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
       remove(sess.staged_path.c_str());
       remove(sess.meta_path.c_str());
       respond(s, "500 Server Error", "text/plain", "staged file size mismatch");
+      return false;
+    }
+    if (sess.is_mod_zip) {
+      std::string note;
+      const std::string gdir = find_game_dir(sess.game);
+      const bool ok = mod_mgr_install_zip(g_local_state_dir, gdir, sess.game,
+                                          sess.mod_name, sess.staged_path, &note);
+      remove(sess.staged_path.c_str());
+      remove(sess.meta_path.c_str());
+      g_upload_total = 0;
+      g_upload_done = 0;
+      set_upload_label("");
+      mod_game_state st;
+      mod_mgr_load_state(g_local_state_dir, gdir, sess.game, &st);
+      respond(s, ok ? "200 OK" : "400 Bad Request", "application/json",
+              std::string("{\"ok\":") + (ok ? "true" : "false") +
+              ",\"note\":\"" + json_escape(note) +
+              "\",\"state\":" + mod_mgr_state_to_json(st) + "}");
       return false;
     }
     if (sess.is_zip) {

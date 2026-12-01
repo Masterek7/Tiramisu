@@ -1048,6 +1048,72 @@ int main() {
     longan::webxfer_set_external_storage({}, "ready");
   }
 
+  // Universal Mod Manager LAN HTTP endpoints
+  {
+    const std::string mu = http_req(
+        port, "POST", "/api/mods/DemoModGame/upload?mod=HudFix&rel=BepInEx%2Fplugins%2FHud.dll",
+        "FAKE_HUD_DLL");
+    CHECK(mu.find("200 OK") != std::string::npos &&
+              mu.find("\"ok\":true") != std::string::npos,
+          "POST /api/mods/<game>/upload installs loose mod file");
+
+    const std::string mg = http_req(port, "GET", "/api/mods/DemoModGame", "");
+    CHECK(mg.find("200 OK") != std::string::npos &&
+              mg.find("\"name\":\"HudFix\"") != std::string::npos &&
+              mg.find("\"loader\":\"bepinex\"") != std::string::npos,
+          "GET /api/mods/<game> returns installed mod state & loader classification");
+
+    const std::string mt = http_req(
+        port, "POST", "/api/mods/DemoModGame/toggle",
+        "{\"mod\":\"HudFix\",\"enabled\":\"0\"}");
+    CHECK(mt.find("200 OK") != std::string::npos &&
+              mt.find("\"enabled\":false") != std::string::npos,
+          "POST /api/mods/<game>/toggle disables mod persistently");
+
+    const std::string mp = http_req(
+        port, "POST", "/api/mods/DemoModGame/profile",
+        "{\"profile\":\"vanilla\"}");
+    CHECK(mp.find("200 OK") != std::string::npos &&
+              mp.find("\"active_profile\":\"vanilla\"") != std::string::npos,
+          "POST /api/mods/<game>/profile switches to vanilla profile");
+
+    const std::string md = http_req(port, "DELETE", "/api/mods/DemoModGame/HudFix", "");
+    CHECK(md.find("200 OK") != std::string::npos &&
+              md.find("\"mods\":[]") != std::string::npos,
+          "DELETE /api/mods/<game>/<mod> deletes mod cleanly");
+
+    // USB mod folder install via POST /api/mods/<game>/install-usb
+    std::string usb_mod_src = root + "/usb_mod_pack";
+    mkdir(usb_mod_src.c_str(), 0755);
+    mkdir((usb_mod_src + "/Mods").c_str(), 0755);
+    {
+      FILE* mf = fopen((usb_mod_src + "/Mods/pack.pak").c_str(), "wb");
+      if (mf) { fwrite("USB_MOD_PAYLOAD", 1, 15, mf); fclose(mf); }
+    }
+    longan::webxfer_storage_volume uvol;
+    uvol.name = "USB Drive";
+    uvol.path = root;
+    uvol.fs = "exFAT";
+    uvol.win32_readable = true;
+    longan::webxfer_usb_item uit;
+    uit.id = "usb_mod_1";
+    uit.name = "UsbPack";
+    uit.path = usb_mod_src;
+    uit.kind = "folder";
+    uit.win32_readable = true;
+    uvol.items.push_back(uit);
+    longan::webxfer_set_external_storage({uvol}, "ready");
+    const std::string mu2 = http_req(
+        port, "POST", "/api/mods/DemoModGame/install-usb",
+        "{\"id\":\"usb_mod_1\",\"mod\":\"UsbPack\"}");
+    CHECK(mu2.find("200 OK") != std::string::npos &&
+              mu2.find("\"ok\":true") != std::string::npos &&
+              mu2.find("\"name\":\"UsbPack\"") != std::string::npos,
+          "POST /api/mods/<game>/install-usb installs mod directly from USB item");
+    longan::webxfer_set_external_storage({}, "ready");
+    http_req(port, "DELETE", "/api/mods/DemoModGame/UsbPack", "");
+  }
+
   longan::webxfer_shutdown();
   std::string cmd = "rm -rf " + root;
   (void)system(cmd.c_str());

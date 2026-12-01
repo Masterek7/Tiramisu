@@ -1138,18 +1138,21 @@ void* TRT_GUEST_ABI trt_SelectObject(void* hdc, void* hobj) {
     else if (ord == 6u || ord == 0x17u || ord == 0x18u) type = TRT_GDI_OBJ_PEN;
     else if (ord >= 0x19u && ord <= 0x21u) type = TRT_GDI_OBJ_FONT;
   }
-  std::lock_guard<std::mutex> lk(g_sel_mu);
-  dc_selection* s = dc_sel(hdc, true);
-  if (!s) return nullptr;
   void* prev = nullptr;
-  switch (type) {
-    case TRT_GDI_OBJ_PEN: prev = s->pen; s->pen = hobj; break;
-    case TRT_GDI_OBJ_BRUSH: prev = s->brush; s->brush = hobj; break;
-    case TRT_GDI_OBJ_BITMAP: prev = s->bitmap; s->bitmap = hobj; break;
-    case TRT_GDI_OBJ_PALETTE: prev = s->palette; s->palette = hobj; break;
-    default: prev = s->font; s->font = hobj; break;
+  {
+    std::lock_guard<std::mutex> lk(g_sel_mu);
+    dc_selection* s = dc_sel(hdc, true);
+    if (!s) return nullptr;
+    switch (type) {
+      case TRT_GDI_OBJ_PEN: prev = s->pen; s->pen = hobj; break;
+      case TRT_GDI_OBJ_BRUSH: prev = s->brush; s->brush = hobj; break;
+      case TRT_GDI_OBJ_BITMAP: prev = s->bitmap; s->bitmap = hobj; break;
+      case TRT_GDI_OBJ_PALETTE: prev = s->palette; s->palette = hobj; break;
+      default: prev = s->font; s->font = hobj; break;
+    }
   }
-  // The user32 DC record keeps the most recent selection for compatibility.
+  // Release g_sel_mu before updating user32's DC record so g_sel_mu -> g_dc_mu
+  // never nests (breaks deadlock inversion with trt_user32_dc_release).
   trt_user32_dc_set_selected(hdc, hobj);
   return prev;
 }

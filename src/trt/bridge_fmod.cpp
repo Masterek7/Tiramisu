@@ -602,7 +602,6 @@ int TRT_GUEST_ABI fmod_System_CreateSound(void* sys, const void* name_or_data,
           kind = "wav-adpcm";
         }
       }
-      if (old_base) free(old_base);  // data pointed inside it: free AFTER
       s->alloc_base = (decoded == 0) ? s->alloc_base : nullptr;
       if (decoded == 0) {
         s->loop = (mode & (FMOD_LOOP_NORMAL_ | FMOD_LOOP_BIDI_)) ? 1 : 0;
@@ -629,6 +628,7 @@ int TRT_GUEST_ABI fmod_System_CreateSound(void* sys, const void* name_or_data,
                  "SILENT (named)", label, fmt);
         log_line(line);
       }
+      if (old_base) free(old_base);  // data pointed inside it: free AFTER reading header/fmt
     } else {
       free(s->alloc_base);
       s->alloc_base = nullptr;

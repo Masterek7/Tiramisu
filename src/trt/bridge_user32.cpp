@@ -1361,13 +1361,13 @@ int trt_user32_dc_release(void* hdc) {
   const u32 h = (u32)(uintptr_t)hdc;
   if ((h & 0xFFFF0000u) != USER32_DC_TAG) return 0;
   const u32 idx = h & 0xFFFFu;
-  std::lock_guard<std::mutex> lk(g_dc_mu);
-  if (idx == 0 || idx > (u32)g_dcs.size() || !g_dcs[idx - 1].used) return 0;
-  g_dcs[idx - 1].used = false;
-  g_dcs[idx - 1].selected = nullptr;
-  // Drop the GDI selection, saved states and raster surface for this DC.
-  // gdi32 keys all of them on the DC handle, so a released (and later
-  // reused) handle must not inherit the previous window's pixels.
+  {
+    std::lock_guard<std::mutex> lk(g_dc_mu);
+    if (idx == 0 || idx > (u32)g_dcs.size() || !g_dcs[idx - 1].used) return 0;
+    g_dcs[idx - 1].used = false;
+    g_dcs[idx - 1].selected = nullptr;
+  }
+  // Release g_dc_mu before notifying GDI so g_dc_mu -> g_sel_mu never nests.
   trt_gdi_forget_dc(hdc);
   return 1;
 }

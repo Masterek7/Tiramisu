@@ -3,6 +3,8 @@
 // loose-file tombstone (.shim-removed) masking, C:\Windows\Fonts pass-through,
 // and GDI region hit-testing.
 #include "../src/trt/trt.h"
+#include "../src/host/mod_manager.h"
+#include "../src/host/vendor/miniz.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -288,6 +290,172 @@ int main() {
         pDeleteObject(rdst);
       }
     }
+  }
+
+  // ---- 4. Multi-Mod Stacking, Priority Override & Universal Mod Manager ----
+  {
+    printf("=== Multi-Mod Stacking & Universal Mod Manager Tests ===\n");
+    std::string stack1 = test_root + "/stack_mod1";
+    std::string stack2 = test_root + "/stack_mod2";
+    trt_vfs_mkdir_p(stack1.c_str());
+    trt_vfs_mkdir_p(stack2.c_str());
+    make_test_file(stack1 + "/layer.txt", "LAYER_1");
+    make_test_file(stack1 + "/shared.txt", "FROM_MOD_1");
+    make_test_file(stack2 + "/shared.txt", "FROM_MOD_2");
+    make_test_file(stack2 + "/unmodified.txt.shim-removed", "");
+
+    trt_vfs_clear_mod_overlays();
+    CHECK(trt_vfs_mount_mod_overlay("z:", stack1.c_str(), 0) == 0,
+          "Mount first Z: overlay");
+    CHECK(trt_vfs_mount_mod_overlay("z:", stack2.c_str(), 0) == 0,
+          "Stack second Z: overlay (no overwrite)");
+    CHECK(trt_vfs_mod_overlay_count() == 2,
+          "Both Z: mod overlays stay stacked");
+
+    char out[1024];
+    auto wshared = u16_lit("Z:\\shared.txt");
+    CHECK(trt_vfs_resolve_utf16(wshared.data(), out, sizeof(out)) == 0 &&
+              read_test_file(out) == "FROM_MOD_2",
+          "Higher-priority stacked mod beats lower mod");
+
+    // Disable mod2 -> falls cleanly back to mod1
+    CHECK(trt_vfs_set_mod_overlay_enabled(1, 0) == 0,
+          "Disable higher-priority overlay slot 1");
+    CHECK(trt_vfs_resolve_utf16(wshared.data(), out, sizeof(out)) == 0 &&
+              read_test_file(out) == "FROM_MOD_1",
+          "Disabling top mod falls back cleanly to lower mod");
+    CHECK(trt_vfs_set_mod_overlay_enabled(1, 1) == 0,
+          "Re-enable higher-priority overlay slot 1");
+
+    // Higher-priority tombstone masks base file
+    auto wunmod = u16_lit("Z:\\unmodified.txt");
+    int d_unmod = 0;
+    CHECK(trt_vfs_resolve_utf16(wunmod.data(), out, sizeof(out)) == 0 &&
+              trt_vfs_stat(out, &d_unmod, nullptr) != 0,
+          "Stacked mod2 .shim-removed hides base unmodified.txt");
+
+    // Universal Mod Manager zip install, loader classification, conflicts, reorder, profiles
+    std::string mgr_state = test_root + "/mgr_local_state";
+    std::string mgr_game = test_root + "/mgr_game";
+    trt_vfs_mkdir_p((mgr_game + "/MyUE/Content/Paks").c_str());
+    make_test_file(mgr_game + "/base_cfg.ini", "BASE_CFG");
+
+    // Build real zip archive with outer wrapper folder + BepInEx payload
+    std::string zip1 = test_root + "/cool_bepinex.zip";
+    mz_zip_archive za{};
+    CHECK(mz_zip_writer_init_file(&za, zip1.c_str(), 0) != 0,
+          "Create temp mod zip archive");
+    const char* dll_bytes = "FAKE_MOD_DLL";
+    const char* tex1_bytes = "HERO_TEX_V1";
+    mz_zip_writer_add_mem(&za, "CoolMod-v1/BepInEx/plugins/Sample.dll",
+                          dll_bytes, strlen(dll_bytes), MZ_DEFAULT_COMPRESSION);
+    mz_zip_writer_add_mem(&za, "CoolMod-v1/textures/hero.png",
+                          tex1_bytes, strlen(tex1_bytes), MZ_DEFAULT_COMPRESSION);
+    mz_zip_writer_add_mem(&za, "CoolMod-v1/base_cfg.ini",
+                          "MOD1_CFG", 8, MZ_DEFAULT_COMPRESSION);
+    CHECK(mz_zip_writer_finalize_archive(&za) != 0, "Finalize mod zip archive");
+    mz_zip_writer_end(&za);
+
+    std::string znote;
+    CHECK(longan::mod_mgr_install_zip(mgr_state, mgr_game, "DemoGame",
+                                      "CoolMod", zip1, &znote),
+          "mod_mgr_install_zip extracts wrapper-stripped BepInEx zip");
+
+    // Build second mod zip (loose root Unreal .pak + conflicting hero.png)
+    std::string zip2 = test_root + "/ue_pak_patch.zip";
+    mz_zip_archive za2{};
+    mz_zip_writer_init_file(&za2, zip2.c_str(), 0);
+    const char* pak_bytes = "FAKE_UE_PAK";
+    const char* tex2_bytes = "HERO_TEX_V2";
+    mz_zip_writer_add_mem(&za2, "CustomShader_P.pak", pak_bytes, strlen(pak_bytes),
+                          MZ_DEFAULT_COMPRESSION);
+    mz_zip_writer_add_mem(&za2, "textures/hero.png", tex2_bytes, strlen(tex2_bytes),
+                          MZ_DEFAULT_COMPRESSION);
+    mz_zip_writer_finalize_archive(&za2);
+    mz_zip_writer_end(&za2);
+    CHECK(longan::mod_mgr_install_zip(mgr_state, mgr_game, "DemoGame",
+                                      "ShaderPatch", zip2, &znote),
+          "mod_mgr_install_zip extracts Unreal .pak + conflict zip");
+
+    longan::mod_game_state mst;
+    CHECK(longan::mod_mgr_load_state(mgr_state, mgr_game, "DemoGame", &mst),
+          "mod_mgr_load_state succeeds");
+    CHECK(mst.mods.size() == 2, "2 mods tracked in mods.ini");
+    CHECK(mst.mods[0].loader_kind == "bepinex", "CoolMod classified as bepinex");
+    CHECK(mst.mods[1].loader_kind == "unreal", "ShaderPatch classified as unreal");
+    CHECK(mst.conflicts.size() == 1 &&
+              mst.conflicts[0].rel_path == "textures/hero.png" &&
+              mst.conflicts[0].winner_mod == "ShaderPatch",
+          "Conflict detector reports ShaderPatch overriding textures/hero.png");
+
+    // Arm VFS -> ShaderPatch wins textures/hero.png and mounts UE ~mods redirect!
+    trt_vfs_mount("z:", mgr_game.c_str());
+    std::string arm_sum;
+    CHECK(longan::mod_mgr_arm_vfs(mgr_state, mgr_game, "DemoGame", false, true,
+                                  "", "", &arm_sum) == 2,
+          "mod_mgr_arm_vfs arms both enabled mods");
+    auto whero = u16_lit("Z:\\textures\\hero.png");
+    CHECK(trt_vfs_resolve_utf16(whero.data(), out, sizeof(out)) == 0 &&
+              read_test_file(out) == "HERO_TEX_V2",
+          "Higher priority ShaderPatch wins textures/hero.png in VFS");
+    auto wuepak = u16_lit("Z:\\MyUE\\Content\\Paks\\~mods\\CustomShader_P.pak");
+    CHECK(trt_vfs_resolve_utf16(wuepak.data(), out, sizeof(out)) == 0 &&
+              read_test_file(out) == "FAKE_UE_PAK",
+          "Root-loose Unreal .pak auto-maps to MyUE/Content/Paks/~mods");
+
+    // Swap load order: move ShaderPatch down so CoolMod becomes highest priority
+    CHECK(longan::mod_mgr_move_mod(mgr_state, mgr_game, "DemoGame", "ShaderPatch", -1),
+          "mod_mgr_move_mod lowers ShaderPatch priority");
+    longan::mod_mgr_arm_vfs(mgr_state, mgr_game, "DemoGame", false, true, "", "");
+    CHECK(trt_vfs_resolve_utf16(whero.data(), out, sizeof(out)) == 0 &&
+              read_test_file(out) == "HERO_TEX_V1",
+          "After reordering, CoolMod now wins textures/hero.png");
+
+    // Switch to vanilla profile -> 0 mods armed, base_cfg returns vanilla bytes
+    CHECK(longan::mod_mgr_set_profile(mgr_state, mgr_game, "DemoGame", "vanilla"),
+          "Switch mod profile to vanilla");
+    CHECK(longan::mod_mgr_arm_vfs(mgr_state, mgr_game, "DemoGame", false, true, "", "") == 0,
+          "Vanilla profile arms 0 mod overlays");
+    auto wcfg = u16_lit("Z:\\base_cfg.ini");
+    CHECK(trt_vfs_resolve_utf16(wcfg.data(), out, sizeof(out)) == 0 &&
+              read_test_file(out) == "BASE_CFG",
+          "Vanilla profile restores clean base game file");
+
+    // Restore default profile & delete a mod cleanly
+    CHECK(longan::mod_mgr_set_profile(mgr_state, mgr_game, "DemoGame", "default"),
+          "Switch mod profile back to default");
+
+    // Doorstop / Mono mod discovery + modded EXE VFS resolution + mod_mgr_install_dir
+    make_test_file(mgr_game + "/Demo.exe", "VANILLA_EXE");
+    std::string doorstop_src = test_root + "/doorstop_src";
+    make_test_file(doorstop_src + "/doorstop_config.ini",
+                   "[General]\nenabled=true\ntarget_assembly=BepInEx\\core\\CustomPreloader.dll\n");
+    make_test_file(doorstop_src + "/BepInEx/core/CustomPreloader.dll", "FAKE_PRELOADER");
+    make_test_file(doorstop_src + "/Demo.exe", "MODDED_EXE");
+    std::string dnote;
+    CHECK(longan::mod_mgr_install_dir(mgr_state, mgr_game, "DemoGame",
+                                      "DoorstopMod", doorstop_src, &dnote),
+          "mod_mgr_install_dir copies unpacked mod directory");
+    longan::mod_mgr_arm_vfs(mgr_state, mgr_game, "DemoGame", false, true, "", "");
+    std::vector<std::string> mono_dirs;
+    std::string preloader, resolved_exe;
+    longan::mod_mgr_collect_mono_config(mgr_state, mgr_game, "DemoGame",
+                                        "Z:\\Demo.exe", mgr_game + "/Demo.exe",
+                                        &mono_dirs, &preloader, &resolved_exe);
+    CHECK(!mono_dirs.empty(), "mod_mgr_collect_mono_config collects enabled mod dirs");
+    CHECK(preloader.find("CustomPreloader.dll") != std::string::npos &&
+              read_test_file(preloader) == "FAKE_PRELOADER",
+          "mod_mgr_collect_mono_config parses doorstop_config.ini target_assembly");
+    CHECK(read_test_file(resolved_exe) == "MODDED_EXE",
+          "mod_mgr_collect_mono_config resolves modded EXE replacement via VFS");
+    CHECK(longan::mod_mgr_delete_mod(mgr_state, mgr_game, "DemoGame", "DoorstopMod"),
+          "Delete DoorstopMod removes files");
+
+    CHECK(longan::mod_mgr_delete_mod(mgr_state, mgr_game, "DemoGame", "ShaderPatch"),
+          "Delete mod removes files and updates manifest");
+    longan::mod_mgr_load_state(mgr_state, mgr_game, "DemoGame", &mst);
+    CHECK(mst.mods.size() == 1 && mst.mods[0].name == "CoolMod",
+          "1 mod remains after deletion");
   }
 
   // Cleanup

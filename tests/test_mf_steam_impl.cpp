@@ -380,6 +380,82 @@ void test_mfplat() {
           "MFCreateFile on a missing file returns a failure and a null stream");
     remove(probe);
   }
+
+  // ---- IMFSourceReader: real WAV audio decode, duration, seek, EOS -------
+  using create_sr_url_fn = i32(TRT_GUEST_ABI*)(const u16*, void*, void**);
+  auto p_sr_url = (create_sr_url_fn)resolve("mfreadwrite.dll", "MFCreateSourceReaderFromURL");
+  CHECK(p_sr_url != nullptr, "mfreadwrite resolves MFCreateSourceReaderFromURL");
+  if (p_sr_url) {
+    const char* wav_path = "/tmp/trt_mf_audio_test.wav";
+    FILE* wf = fopen(wav_path, "wb");
+    if (wf) {
+      // Minimal 44.1kHz stereo 16-bit PCM WAV with 100 frames (400 bytes)
+      const u32 data_sz = 400;
+      const u32 riff_sz = 36 + data_sz;
+      u8 hdr[44] = {
+          'R','I','F','F',
+          (u8)(riff_sz & 0xff), (u8)((riff_sz >> 8) & 0xff),
+          (u8)((riff_sz >> 16) & 0xff), (u8)((riff_sz >> 24) & 0xff),
+          'W','A','V','E','f','m','t',' ',
+          16,0,0,0, 1,0, 2,0,
+          0x44,0xac,0,0, 0x10,0xb1,0x02,0,
+          4,0, 16,0,
+          'd','a','t','a',
+          (u8)(data_sz & 0xff), (u8)((data_sz >> 8) & 0xff),
+          (u8)((data_sz >> 16) & 0xff), (u8)((data_sz >> 24) & 0xff),
+      };
+      fwrite(hdr, 1, sizeof(hdr), wf);
+      for (u32 i = 0; i < data_sz / 2; ++i) {
+        i16 samp = (i16)(i & 1 ? -1200 : 1200);
+        fwrite(&samp, 2, 1, wf);
+      }
+      fclose(wf);
+    }
+    u16 wwav[512] = {};
+    for (size_t i = 0; i < 511 && wav_path[i]; ++i) wwav[i] = (u16)(u8)wav_path[i];
+    void* sr = nullptr;
+    CHECK(wf && p_sr_url(wwav, nullptr, &sr) == 0 && sr != nullptr,
+          "MFCreateSourceReaderFromURL opens a real WAV file");
+    if (sr) {
+      using get_cur_mt_fn = i32(TRT_GUEST_ABI*)(void*, u32, void**);
+      using read_samp_fn = i32(TRT_GUEST_ABI*)(void*, u32, u32, u32*, u32*, i64*, void**);
+      using get_pa_fn = i32(TRT_GUEST_ABI*)(void*, u32, const u8*, void*);
+      void* audio_mt = nullptr;
+      CHECK(slot<get_cur_mt_fn>(sr, 6)(sr, 0xFFFFFFFDu, &audio_mt) == 0 && audio_mt != nullptr,
+            "IMFSourceReader::GetCurrentMediaType(FIRST_AUDIO_STREAM) returns audio type");
+      if (audio_mt) {
+        u8 major[16] = {};
+        const u8 k_audio_guid[16] = {0x61,0x75,0x64,0x73,0,0,0x10,0,0x80,0,0,0xaa,0,0x38,0x9b,0x71};
+        CHECK(slot<get_major_fn>(audio_mt, k_mt_get_major)(audio_mt, major) == 0 &&
+                  memcmp(major, k_audio_guid, 16) == 0,
+              "audio media type reports MFMediaType_Audio");
+        slot<release_fn>(audio_mt, k_release)(audio_mt);
+      }
+      u8 pv_dur[24] = {};
+      const u8 k_pd_dur[16] = {0x33,0x0d,0x99,0x6c,0x8e,0xbb,0x7a,0x47,0x85,0x98,0x0d,0x5d,0x96,0xfc,0xd8,0x8a};
+      CHECK(slot<get_pa_fn>(sr, 12)(sr, 0xFFFFFFFFu, k_pd_dur, pv_dur) == 0 &&
+                *(u64*)(pv_dur + 8) > 0,
+            "GetPresentationAttribute(MF_PD_DURATION) reports real WAV duration");
+      u32 act_stream = 99, sflags = 99;
+      i64 ts = -1;
+      void* samp = nullptr;
+      CHECK(slot<read_samp_fn>(sr, 9)(sr, 0xFFFFFFFDu, 0, &act_stream, &sflags, &ts, &samp) == 0 &&
+                sflags == 0 && samp != nullptr,
+            "IMFSourceReader::ReadSample delivers decoded PCM IMFSample");
+      if (samp) {
+        u32 tot = 0;
+        CHECK(slot<get_len_fn>(samp, k_smp_total_len)(samp, &tot) == 0 && tot == 400,
+              "decoded IMFSample carries all 400 PCM bytes");
+        slot<release_fn>(samp, k_release)(samp);
+      }
+      void* eos_samp = (void*)0x1;
+      CHECK(slot<read_samp_fn>(sr, 9)(sr, 0xFFFFFFFDu, 0, &act_stream, &sflags, &ts, &eos_samp) == 0 &&
+                (sflags & 0x2u) != 0 && eos_samp == nullptr,
+            "subsequent ReadSample signals MF_SOURCE_READERF_ENDOFSTREAM");
+      slot<release_fn>(sr, k_release)(sr);
+    }
+    remove(wav_path);
+  }
 }
 
 // --------------------------------------------------------------------------
@@ -618,6 +694,27 @@ void test_steam() {
     CHECK(slot<read_fn>(net, 2)(net, rx, 8, &got, &from, 0) == 1 && got == 4 && memcmp(rx, "PING", 4) == 0,
           "ISteamNetworking::ReadP2PPacket round-trip");
   }
+
+  // ---- Breakpad / TryCatch / WriteMiniDump: stateful + pre-dump callback --
+  {
+    using set_tc_fn = void(TRT_GUEST_ABI*)(int);
+    using use_bp_fn = void(TRT_GUEST_ABI*)(const char*, const char*, const char*, int, void*, void*);
+    using write_md_fn = void(TRT_GUEST_ABI*)(u32, void*, u32);
+    auto p_tc = (set_tc_fn)resolve("steam_api64.dll", "SteamAPI_SetTryCatchCallbacks");
+    auto p_bp = (use_bp_fn)resolve("steam_api64.dll", "SteamAPI_UseBreakpadCrashHandler");
+    auto p_md = (write_md_fn)resolve("steam_api64.dll", "SteamAPI_WriteMiniDump");
+    CHECK(p_tc && p_bp && p_md, "steam_api64 resolves Breakpad/MiniDump exports");
+    if (p_tc && p_bp && p_md) {
+      static int pre_hits = 0;
+      auto pre_cb = +[](void* ctx) TRT_GUEST_ABI {
+        if (ctx) *(int*)ctx += 1;
+      };
+      p_tc(1);
+      p_bp("1.0.0", "2026-12-01", "16:35:00", 0, &pre_hits, (void*)pre_cb);
+      p_md(0xC0000005u, nullptr, 12345);
+      CHECK(pre_hits == 1, "SteamAPI_WriteMiniDump invokes registered Breakpad pre-minidump callback");
+    }
+  }
 }
 
 // --------------------------------------------------------------------------
@@ -640,6 +737,9 @@ void test_classification() {
       {"mfplat.dll", "MFCreateAsyncResult"},
       {"mfplat.dll", "MFCreateFile"},
       {"mfplat.dll", "MFCreateSourceResolver"},
+      {"mfreadwrite.dll", "MFCreateSourceReaderFromURL"},
+      {"mfreadwrite.dll", "MFCreateSourceReaderFromByteStream"},
+      {"mfreadwrite.dll", "MFCreateSourceReaderFromMediaSource"},
       {"steam_api64.dll", "SteamAPI_Init"},
       {"steam_api64.dll", "SteamAPI_Shutdown"},
       {"steam_api64.dll", "SteamAPI_RunCallbacks"},
@@ -663,6 +763,9 @@ void test_classification() {
       {"steam_api64.dll", "SteamAPI_IsSteamRunning"},
       {"steam_api64.dll", "SteamAPI_SetBreakpadAppID"},
       {"steam_api64.dll", "SteamAPI_SetMiniDumpComment"},
+      {"steam_api64.dll", "SteamAPI_SetTryCatchCallbacks"},
+      {"steam_api64.dll", "SteamAPI_UseBreakpadCrashHandler"},
+      {"steam_api64.dll", "SteamAPI_WriteMiniDump"},
       {"steam_api64.dll", "SteamGameServer_Init"},
       {"steam_api64.dll", "SteamGameServer_InitSafe"},
       {"steam_api64.dll", "SteamGameServer_Shutdown"},
@@ -690,13 +793,6 @@ void test_classification() {
   // The honest empties. A module-wide REAL flip would break every one of these.
   const char* silent_syms[][2] = {
       {"mfplat.dll", "MFShutdown"},
-      {"mfreadwrite.dll", "MFCreateSourceReaderFromURL"},
-      {"mfreadwrite.dll", "MFCreateSourceReaderFromMediaSource"},
-      // A minidump writer needs storage to write into, and the try/catch hooks
-      // only wrap a real breakpad handler: both stay named-silent.
-      {"steam_api64.dll", "SteamAPI_WriteMiniDump"},
-      {"steam_api64.dll", "SteamAPI_UseBreakpadCrashHandler"},
-      {"steam_api64.dll", "SteamAPI_SetTryCatchCallbacks"},
   };
   int silent_ok = 0;
   const int silent_total = (int)(sizeof(silent_syms) / sizeof(silent_syms[0]));

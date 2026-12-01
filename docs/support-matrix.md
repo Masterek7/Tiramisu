@@ -83,11 +83,11 @@
 | UnityEngine.WindModule.dll | 1 | 0 | 0 | 1 | 0 | 0 | 0.0% |
 | mono.dll | 284 | 284 | 0 | 0 | 0 | 0 | 100.0% |
 | MonoPosixHelper.dll | 66 | 66 | 0 | 0 | 0 | 0 | 100.0% |
-| CSteamworks.dll | 95 | 92 | 0 | 3 | 0 | 0 | 96.8% |
+| CSteamworks.dll | 95 | 95 | 0 | 0 | 0 | 0 | 100.0% |
 | steam_api64.dll | 9 | 9 | 0 | 0 | 0 | 0 | 100.0% |
 | Cuphead.exe | 67 | 67 | 0 | 0 | 0 | 0 | 100.0% |
 | steam_api64.dll | 9 | 9 | 0 | 0 | 0 | 0 | 100.0% |
-| UnityPlayer.dll | 495 | 493 | 0 | 2 | 0 | 9 | 99.6% |
+| UnityPlayer.dll | 495 | 495 | 0 | 0 | 0 | 9 | 100.0% |
 | baselib.dll | 129 | 129 | 0 | 0 | 0 | 0 | 100.0% |
 | dstoragecore.dll | 169 | 169 | 0 | 0 | 0 | 8 | 100.0% |
 | dstorage.dll | 85 | 85 | 0 | 0 | 0 | 0 | 100.0% |
@@ -97,7 +97,7 @@
 | UnityPlayer.dll | 558 | 558 | 0 | 0 | 0 | 1 | 100.0% |
 | GoWLauncher.exe | 77 | 77 | 0 | 0 | 0 | 0 | 100.0% |
 | openttd.exe | 356 | 356 | 0 | 0 | 0 | 0 | 100.0% |
-| binkw32.dll | 122 | 121 | 0 | 1 | 0 | 19 | 99.2% |
+| binkw32.dll | 122 | 122 | 0 | 0 | 0 | 19 | 100.0% |
 | discord_game_sdk.dll | 120 | 120 | 0 | 0 | 0 | 0 | 100.0% |
 | OrTMM.exe | 145 | 145 | 0 | 0 | 0 | 0 | 100.0% |
 | SDL2.dll | 360 | 360 | 0 | 0 | 0 | 0 | 100.0% |
@@ -209,11 +209,11 @@ COVERAGE UnityEngine.WebModule.dll: imports=1 real=0 recorded=0 named-silent=1 u
 COVERAGE UnityEngine.WindModule.dll: imports=1 real=0 recorded=0 named-silent=1 unresolved=0 delay=0
 COVERAGE mono.dll: imports=284 real=284 recorded=0 named-silent=0 unresolved=0 delay=0
 COVERAGE MonoPosixHelper.dll: imports=66 real=66 recorded=0 named-silent=0 unresolved=0 delay=0
-COVERAGE CSteamworks.dll: imports=95 real=92 recorded=0 named-silent=3 unresolved=0 delay=0
+COVERAGE CSteamworks.dll: imports=95 real=95 recorded=0 named-silent=0 unresolved=0 delay=0
 COVERAGE steam_api64.dll: imports=9 real=9 recorded=0 named-silent=0 unresolved=0 delay=0
 COVERAGE Cuphead.exe: imports=67 real=67 recorded=0 named-silent=0 unresolved=0 delay=0
 COVERAGE steam_api64.dll: imports=9 real=9 recorded=0 named-silent=0 unresolved=0 delay=0
-COVERAGE UnityPlayer.dll: imports=495 real=493 recorded=0 named-silent=2 unresolved=0 delay=9
+COVERAGE UnityPlayer.dll: imports=495 real=495 recorded=0 named-silent=0 unresolved=0 delay=9
 COVERAGE baselib.dll: imports=129 real=129 recorded=0 named-silent=0 unresolved=0 delay=0
 COVERAGE dstoragecore.dll: imports=169 real=169 recorded=0 named-silent=0 unresolved=0 delay=8
 COVERAGE dstorage.dll: imports=85 real=85 recorded=0 named-silent=0 unresolved=0 delay=0
@@ -223,7 +223,7 @@ COVERAGE UnityCrashHandler64.exe: imports=211 real=211 recorded=0 named-silent=0
 COVERAGE UnityPlayer.dll: imports=558 real=558 recorded=0 named-silent=0 unresolved=0 delay=1
 COVERAGE GoWLauncher.exe: imports=77 real=77 recorded=0 named-silent=0 unresolved=0 delay=0
 COVERAGE openttd.exe: imports=356 real=356 recorded=0 named-silent=0 unresolved=0 delay=0
-COVERAGE binkw32.dll: imports=122 real=121 recorded=0 named-silent=1 unresolved=0 delay=19
+COVERAGE binkw32.dll: imports=122 real=122 recorded=0 named-silent=0 unresolved=0 delay=19
 COVERAGE discord_game_sdk.dll: imports=120 real=120 recorded=0 named-silent=0 unresolved=0 delay=0
 COVERAGE OrTMM.exe: imports=145 real=145 recorded=0 named-silent=0 unresolved=0 delay=0
 COVERAGE SDL2.dll: imports=360 real=360 recorded=0 named-silent=0 unresolved=0 delay=0

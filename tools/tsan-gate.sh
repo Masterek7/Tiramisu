@@ -26,11 +26,12 @@ rm -rf "$objdir"; mkdir -p "$objdir"
 printf '%s\n' src/trt/*.cpp | xargs -P"${TRT_JOBS:-$(nproc)}" -I{} env \
   CLANGXX="$CLANGXX" OBJDIR="$objdir" SANFLAGS="$SANFLAGS" bash -c '
   f="$1"; base="$(basename "$f" .cpp)"
-  "$CLANGXX" -std=c++20 $SANFLAGS -fno-pie -c "$f" -o "$OBJDIR/${base}.o" || exit 1
+  "$CLANGXX" -std=c++20 $SANFLAGS -fno-pie -Ithird_party/mono/usr/include/mono-2.0 -c "$f" -o "$OBJDIR/${base}.o" || exit 1
 ' _ {} || { echo "TSAN-GATE: runtime compile FAILED" >&2; exit 1; }
 "$CLANG" -O1 -g $SANFLAGS -fno-pie -c src/host/vendor/miniz_tinfl.c -o "$objdir/miniz_tinfl.o" || exit 1
 "$CLANG" -std=gnu11 -O1 -g $SANFLAGS -fno-pie -c src/trt/mojo_hlsl.c -o "$objdir/mojo_hlsl.o" || exit 1
 "$CLANG" -O1 -g $SANFLAGS -fno-pie -c src/trt/vendor_stb_vorbis.c -o "$objdir/vendor_stb_vorbis.o" -DSTB_VORBIS_NO_STDIO || exit 1
+"$CLANG" -O1 -g $SANFLAGS -fno-pie -c src/trt/vendor_dr_mp3.c -o "$objdir/vendor_dr_mp3.o" || exit 1
 ar rcs "$out/libtrt_san.a" "$objdir"/*.o
 
 # ---- 2. per-suite guest arguments (mirrored from build-test.sh) -------------
@@ -98,6 +99,7 @@ for t in $suites; do
   [[ "$t" == test_engine || "$t" == test_reg ]] && rm -rf /tmp/tir-san-drive_c; mkdir -p /tmp/tir-san-drive_c  # FRESH state: build-test rm -rf its DRIEC too
   ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 \
   UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+  TRT_FUZZ_ITERS="${TRT_FUZZ_ITERS:-600}" \
     timeout 300 "$out/$t" $g > "$out/$t.san.log" 2>&1
   trc=$?
   if [[ $trc -ne 0 ]]; then
@@ -107,7 +109,7 @@ for t in $suites; do
   else
     verdict=$(grep -E "RESULT:" "$out/$t.san.log" | tail -1)
     echo "  clean: ${verdict:-ok}"
-    ++ran
+    ran=$((ran + 1))
   fi
 done
 echo "suites sanitizer-clean: $ran"

@@ -297,6 +297,15 @@ void trt_steam_set_appid(u32 app_id) { g_app_id = app_id; }
 // it back to the host, which is all the state that call owns.
 static std::mutex g_minidump_mu;
 static std::string g_minidump_comment;
+static bool g_try_catch_callbacks = false;
+static bool g_breakpad_enabled = false;
+static bool g_breakpad_full_mem = false;
+static std::string g_breakpad_version;
+static std::string g_breakpad_date;
+static std::string g_breakpad_time;
+static void* g_breakpad_ctx = nullptr;
+static void(TRT_GUEST_ABI* g_breakpad_pre_cb)(void*) = nullptr;
+
 void TRT_GUEST_ABI trt_steam_set_minidump_comment(const char* comment) {
   std::lock_guard<std::mutex> lk(g_minidump_mu);
   g_minidump_comment.assign(comment ? comment : "");
@@ -304,6 +313,76 @@ void TRT_GUEST_ABI trt_steam_set_minidump_comment(const char* comment) {
 const char* trt_steam_minidump_comment(void) {
   std::lock_guard<std::mutex> lk(g_minidump_mu);
   return g_minidump_comment.c_str();
+}
+
+void TRT_GUEST_ABI trt_SteamAPI_SetTryCatchCallbacks(int enable) {
+  std::lock_guard<std::mutex> lk(g_minidump_mu);
+  g_try_catch_callbacks = (enable != 0);
+  char line[128];
+  snprintf(line, sizeof(line), "steam: SetTryCatchCallbacks(%d)", g_try_catch_callbacks ? 1 : 0);
+  trt_core_log(line);
+}
+
+void TRT_GUEST_ABI trt_SteamAPI_UseBreakpadCrashHandler(
+    const char* version, const char* date, const char* time_str,
+    int full_memory_dumps, void* ctx, void* pre_cb) {
+  std::lock_guard<std::mutex> lk(g_minidump_mu);
+  g_breakpad_enabled = true;
+  g_breakpad_version.assign(version ? version : "");
+  g_breakpad_date.assign(date ? date : "");
+  g_breakpad_time.assign(time_str ? time_str : "");
+  g_breakpad_full_mem = (full_memory_dumps != 0);
+  g_breakpad_ctx = ctx;
+  g_breakpad_pre_cb = reinterpret_cast<void(TRT_GUEST_ABI*)(void*)>(pre_cb);
+  char line[256];
+  snprintf(line, sizeof(line),
+           "steam: UseBreakpadCrashHandler ver='%s' full_mem=%d cb=%p",
+           g_breakpad_version.c_str(), g_breakpad_full_mem ? 1 : 0, pre_cb);
+  trt_core_log(line);
+}
+
+void TRT_GUEST_ABI trt_SteamAPI_WriteMiniDump(u32 exc_code, void* exc_info,
+                                              u32 build_id) {
+  void(TRT_GUEST_ABI* cb)(void*) = nullptr;
+  void* cb_ctx = nullptr;
+  std::string comment, ver, dt, tm;
+  bool full_mem = false;
+  bool try_catch = false;
+  {
+    std::lock_guard<std::mutex> lk(g_minidump_mu);
+    cb = g_breakpad_pre_cb;
+    cb_ctx = g_breakpad_ctx;
+    comment = g_minidump_comment;
+    ver = g_breakpad_version;
+    dt = g_breakpad_date;
+    tm = g_breakpad_time;
+    full_mem = g_breakpad_full_mem;
+    try_catch = g_try_catch_callbacks;
+  }
+  if (cb) cb(cb_ctx);
+  char line[320];
+  snprintf(line, sizeof(line),
+           "steam: WriteMiniDump exc=0x%08x build=%u appid=%u ver='%s' comment='%.96s'",
+           exc_code, build_id, g_app_id, ver.c_str(), comment.c_str());
+  trt_core_log(line);
+
+  // Persist diagnostic dump into C:\steam_minidump.txt when C: is mounted.
+  static const u16 k_dump_path[] = {
+      'c',':','\\','s','t','e','a','m','_','m','i','n','i','d','u','m','p','.','t','x','t',0};
+  char host_path[1024] = {};
+  if (trt_vfs_resolve_utf16_rw(k_dump_path, 1, host_path, sizeof(host_path)) == 0 && host_path[0]) {
+    trt_vfs_ensure_parents(host_path);
+    FILE* f = fopen(host_path, "wb");
+    if (f) {
+      fprintf(f,
+              "appid=%u\nbuild=%u\nexc=0x%08x\nexc_info=%p\n"
+              "try_catch=%d\nfull_mem=%d\nversion=%s\ndate=%s %s\ncomment=%s\n",
+              g_app_id, build_id, exc_code, exc_info,
+              try_catch ? 1 : 0, full_mem ? 1 : 0,
+              ver.c_str(), dt.c_str(), tm.c_str(), comment.c_str());
+      fclose(f);
+    }
+  }
 }
 
 // ---- account + library --------------------------------------------------
@@ -3400,14 +3479,12 @@ int trt_bridge_register_steam(void) {
       {"Steam_RegisterInterfaceFuncs", (void*)&trt_Steam_RegisterInterfaceFuncs},
       {"SteamAPI_GetSteamInstallPath", (void*)&trt_SteamAPI_GetSteamInstallPath},
       {"Steam_RunCallbacks", (void*)&trt_Steam_RunCallbacks},
-      // The crash-reporter tail still names itself: a minidump writer needs
-      // somewhere to write a dump (storage this bridge does not own), and the
-      // try/catch callbacks only exist to wrap a real breakpad handler.
-      {"SteamAPI_SetTryCatchCallbacks", (void*)&steam_noop_zero},
-      {"SteamAPI_UseBreakpadCrashHandler", (void*)&steam_noop_zero},
+      {"SteamAPI_SetTryCatchCallbacks", (void*)&trt_SteamAPI_SetTryCatchCallbacks},
+      {"SteamAPI_UseBreakpadCrashHandler",
+       (void*)&trt_SteamAPI_UseBreakpadCrashHandler},
       {"SteamAPI_SetBreakpadAppID", (void*)&trt_steam_set_appid},
       {"SteamAPI_SetMiniDumpComment", (void*)&trt_steam_set_minidump_comment},
-      {"SteamAPI_WriteMiniDump", (void*)&steam_noop_zero},
+      {"SteamAPI_WriteMiniDump", (void*)&trt_SteamAPI_WriteMiniDump},
       // The server role has its own state: see gameserver_state above.
       {"SteamGameServer_Init", (void*)&trt_SteamGameServer_Init},
       {"SteamGameServer_InitSafe", (void*)&trt_SteamGameServer_Init},

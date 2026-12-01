@@ -377,7 +377,9 @@ void va_split_and_set_locked(va_region& r, uintptr_t s, uintptr_t e,
   // per split
   std::vector<va_extent>& next = g_va_split_scratch;
   next.clear();
-  next.reserve(r.extents.size() + 2);
+  if (next.capacity() < r.extents.size() + 2) {
+    next.reserve(r.extents.size() + 64);
+  }
   for (size_t i = 0; i < r.extents.size(); ++i) {
     const va_extent& ex = r.extents[i];
     const uintptr_t ex_end = ex.start + ex.size;
@@ -422,12 +424,18 @@ void va_split_and_set_locked(va_region& r, uintptr_t s, uintptr_t e,
 void va_record_add(uintptr_t base, size_t size, u32 alloc_prot, u32 cur_prot,
                    u32 state, bool pending_rx, va_backing backing = va_backing::eager) {
   std::lock_guard<std::mutex> lk(g_va_mu);
+  if (backing == va_backing::deferred && g_va_split_scratch.capacity() < 1024) {
+    g_va_split_scratch.reserve(1024);
+  }
   va_extent ex{base, size, state, cur_prot & 0xFFu, pending_rx, backing};
   size_t free_idx = (size_t)-1;
   for (size_t i = 0; i < g_va.size(); ++i) {
     if (g_va[i].base == base) {
       g_va[i].size = size;
       g_va[i].alloc_prot = alloc_prot & 0xFFu;
+      if (backing == va_backing::deferred && g_va[i].extents.capacity() < 256) {
+        g_va[i].extents.reserve(256);
+      }
       g_va[i].extents.assign(1, ex);
       return;
     }
@@ -437,6 +445,7 @@ void va_record_add(uintptr_t base, size_t size, u32 alloc_prot, u32 cur_prot,
   rec.base = base;
   rec.size = size;
   rec.alloc_prot = alloc_prot & 0xFFu;
+  if (backing == va_backing::deferred) rec.extents.reserve(256);
   rec.extents.push_back(ex);
   if (free_idx != (size_t)-1) g_va[free_idx] = std::move(rec);
   else g_va.push_back(std::move(rec));
@@ -518,6 +527,12 @@ extern "C" void trt_set_vmem_hooks(trt_vmem_reserve_fn reserve_fn,
 }
 
 extern "C" void trt_va_enable_deferred_data(int enabled) {
+  if (enabled) {
+    std::lock_guard<std::mutex> lk(g_va_mu);
+    if (g_va_split_scratch.capacity() < 1024) {
+      g_va_split_scratch.reserve(1024);
+    }
+  }
   g_va_defer_data.store(enabled != 0);
 }
 
@@ -535,8 +550,12 @@ bool va_materialize_locked(va_region& region, uintptr_t start, uintptr_t end) {
   if (!g_vmem_commit || start >= end) return false;
   try {
     // Leave no allocation or reallocation after a successful host commit.
-    g_va_split_scratch.reserve(region.extents.size() + 2);
-    region.extents.reserve(region.extents.size() + 2);
+    if (g_va_split_scratch.capacity() < region.extents.size() + 2) {
+      g_va_split_scratch.reserve(region.extents.size() + 64);
+    }
+    if (region.extents.capacity() < region.extents.size() + 2) {
+      region.extents.reserve(region.extents.size() + 64);
+    }
   } catch (...) {
     set_err_for_current_thread(8);
     return false;
@@ -3278,18 +3297,30 @@ bool can_use_system_module_for_path(const char* path) {
   if (!base[0] || strchr(base, ':')) return false;
   if (base == name) return name == path;
   constexpr char system_dir[] = "C:\\Windows\\System32\\";
-  if (base - name != sizeof(system_dir) - 1) return false;
+  constexpr char syswow_dir[] = "C:\\Windows\\SysWOW64\\";
+  const size_t dir_len = (size_t)(base - name);
+  if (dir_len != sizeof(system_dir) - 1 && dir_len != sizeof(syswow_dir) - 1) return false;
   char directory[sizeof(system_dir)]{};
-  for (size_t i = 0; i < sizeof(directory) - 1; ++i)
+  for (size_t i = 0; i < dir_len && i + 1 < sizeof(directory); ++i)
     directory[i] = name[i] == '/' ? '\\' : name[i];
-  return eq_ci(directory, system_dir);
+  return eq_ci(directory, system_dir) || eq_ci(directory, syswow_dir);
 }
 
-void* system_module_handle(const char* utf8_name) {
+bool is_explicit_system_dir_path(const char* path) {
+  if (!path || !path[0]) return false;
+  const char* name = module_path_without_device_prefix(path);
+  const char* base = path_basename(name);
+  if (base == name) return false;
+  return can_use_system_module_for_path(path);
+}
+
+void* system_module_handle(const char* utf8_name, bool bypass_loaded_image = false) {
   if (!utf8_name || !utf8_name[0]) return nullptr;
   const char* base = path_basename(utf8_name);
-  // a guest image with this name wins (Windows: the loaded module list)
-  if (trt_images_find(base)) return nullptr;  // caller falls through to images
+  // a guest image with this name wins unless the caller explicitly asked for
+  // System32/SysWOW64 (e.g. a mod proxy DLL like version.dll/winhttp.dll
+  // forwarding to the real system module).
+  if (!bypass_loaded_image && trt_images_find(base)) return nullptr;
   // LoadLibrary appends ".dll" when the name has no extension; the module
   // table registers names WITH the extension.
   char with_ext[96];
@@ -3332,7 +3363,12 @@ static void* load_library_impl(const u16* path, u32 flags) {
   char utf8_in[1024];
   const bool have_path = trt_utf16_to_utf8(path, utf8_in, sizeof(utf8_in)) == 0;
   const bool can_use_system = have_path && can_use_system_module_for_path(utf8_in);
+  const bool explicit_sysdir = have_path && is_explicit_system_dir_path(utf8_in);
   if (have_path) {
+    // Explicit System32/SysWOW64 loads bypass guest/mod proxy DLLs to avoid recursion.
+    if (explicit_sysdir) {
+      if (void* h = system_module_handle(utf8_in, true)) return h;
+    }
     const char* b = path_basename(utf8_in);
     if (eq_ci(b, "steam_api64.dll") || eq_ci(b, "steam_api64") ||
         eq_ci(b, "steam_api.dll") || eq_ci(b, "steam_api")) {
@@ -3905,12 +3941,12 @@ void fill_startup_info_a(void* si) {
 struct find_ctx {
   void* os_dir;
   void* os_dir2;
-  void* os_dir_mod[16];
+  std::vector<void*> os_dir_mod;
   char pattern[260];
   bool have_pattern;
   char host_path[1024];
   char host_path2[1024];
-  char host_path_mod[16][1024];
+  std::vector<std::string> host_path_mod;
   int mod_dir_count;
   int mod_dir_index;
   char z_rel[512];
@@ -3966,7 +4002,7 @@ void find_free(int slot) {
     FindClose(g_find_ctx[slot].os_dir2);
     g_find_ctx[slot].os_dir2 = nullptr;
   }
-  for (int i = 0; i < g_find_ctx[slot].mod_dir_count; ++i) {
+  for (size_t i = 0; i < g_find_ctx[slot].os_dir_mod.size(); ++i) {
     if (g_find_ctx[slot].os_dir_mod[i]) {
       FindClose(g_find_ctx[slot].os_dir_mod[i]);
       g_find_ctx[slot].os_dir_mod[i] = nullptr;
@@ -3981,13 +4017,15 @@ void find_free(int slot) {
     closedir((DIR*)g_find_ctx[slot].os_dir2);
     g_find_ctx[slot].os_dir2 = nullptr;
   }
-  for (int i = 0; i < g_find_ctx[slot].mod_dir_count; ++i) {
+  for (size_t i = 0; i < g_find_ctx[slot].os_dir_mod.size(); ++i) {
     if (g_find_ctx[slot].os_dir_mod[i]) {
       closedir((DIR*)g_find_ctx[slot].os_dir_mod[i]);
       g_find_ctx[slot].os_dir_mod[i] = nullptr;
     }
   }
 #endif
+  g_find_ctx[slot].os_dir_mod.clear();
+  g_find_ctx[slot].host_path_mod.clear();
   g_find_ctx[slot].mod_dir_count = 0;
   g_find_ctx[slot].mod_dir_index = 0;
   g_find_ctx[slot].seen.clear();
@@ -4095,7 +4133,117 @@ bool find_win_ro_accept(find_ctx& c, const WIN32_FIND_DATAW& fd) {
   char child[1024];
   if (c.z_rel[0]) snprintf(child, sizeof(child), "%s/%s", c.z_rel, nm);
   else snprintf(child, sizeof(child), "%s", nm);
-  return trt_vfs_is_z_deleted_rel(child, 1) == 0;
+  if (trt_vfs_is_z_deleted_rel(child, 1) != 0 || trt_vfs_is_mod_tombstoned(child) != 0)
+    return false;
+  find_seen_push(c, nm);
+  return true;
+}
+
+bool find_win_mod_accept(find_ctx& c, const WIN32_FIND_DATAW& fd) {
+  char nm[260];
+  find_win_name_utf8(fd, nm, sizeof(nm));
+  if (nm[0] == '.' && (nm[1] == 0 || (nm[1] == '.' && nm[2] == 0)))
+    return false;
+  const size_t nlen = strlen(nm);
+  static const char k_tomb_sfx[] = ".shim-removed";
+  const size_t sfx_len = sizeof(k_tomb_sfx) - 1;
+  if (nlen > sfx_len && strcmp(nm + nlen - sfx_len, k_tomb_sfx) == 0) {
+    char base_name[260];
+    size_t b_len = nlen - sfx_len;
+    if (b_len >= sizeof(base_name)) b_len = sizeof(base_name) - 1;
+    memcpy(base_name, nm, b_len);
+    base_name[b_len] = 0;
+    find_seen_push(c, base_name);
+    return false;
+  }
+  if (find_seen_has(c, nm)) return false;
+  if (c.is_z) {
+    char child[1024];
+    if (c.z_rel[0]) snprintf(child, sizeof(child), "%s/%s", c.z_rel, nm);
+    else snprintf(child, sizeof(child), "%s", nm);
+    if (trt_vfs_is_z_deleted_rel(child, 1) != 0) return false;
+    find_seen_push(c, nm);
+  }
+  return true;
+}
+
+bool find_advance_win(int slot, void* info) {
+  find_ctx& c = g_find_ctx[slot];
+  WIN32_FIND_DATAW native_fd;
+  for (;;) {
+    if (c.phase == 0) {
+      if (c.os_dir && FindNextFileW((HANDLE)c.os_dir, &native_fd)) {
+        if (c.is_z) {
+          char fnm[260];
+          find_win_name_utf8(native_fd, fnm, sizeof(fnm));
+          if (find_skip_dot(fnm)) continue;
+          find_seen_push(c, fnm);
+        }
+        memcpy(info, &native_fd, sizeof(WIN32_FIND_DATAW));
+        return true;
+      }
+      if (c.os_dir) { FindClose((HANDLE)c.os_dir); c.os_dir = nullptr; }
+      if (!c.is_z) return false;
+      c.phase = 1;
+      c.mod_dir_index = 0;
+      continue;
+    } else if (c.phase == 1) {
+      if (c.mod_dir_index >= c.mod_dir_count) {
+        c.phase = 2;
+        continue;
+      }
+      if (!c.os_dir_mod[c.mod_dir_index]) {
+        u16 wmod[1100];
+        find_win_build_pat(c.host_path_mod[c.mod_dir_index].c_str(), c.pattern, wmod, 1100);
+        HANDLE hm = FindFirstFileExW((LPCWSTR)wmod, FindExInfoStandard, &native_fd,
+                                      FindExSearchNameMatch, nullptr, 0);
+        if (hm == INVALID_HANDLE_VALUE) {
+          ++c.mod_dir_index;
+          continue;
+        }
+        c.os_dir_mod[c.mod_dir_index] = (void*)hm;
+        if (find_win_mod_accept(c, native_fd)) {
+          memcpy(info, &native_fd, sizeof(WIN32_FIND_DATAW));
+          return true;
+        }
+      }
+      HANDLE hm = (HANDLE)c.os_dir_mod[c.mod_dir_index];
+      while (FindNextFileW(hm, &native_fd)) {
+        if (find_win_mod_accept(c, native_fd)) {
+          memcpy(info, &native_fd, sizeof(WIN32_FIND_DATAW));
+          return true;
+        }
+      }
+      FindClose(hm);
+      c.os_dir_mod[c.mod_dir_index] = nullptr;
+      ++c.mod_dir_index;
+      continue;
+    } else {
+      if (c.opaque_ro || !c.host_path2[0]) return false;
+      if (!c.os_dir2) {
+        u16 wro[1100];
+        find_win_build_pat(c.host_path2, c.pattern, wro, 1100);
+        HANDLE h_ro = FindFirstFileExW((LPCWSTR)wro, FindExInfoStandard, &native_fd,
+                                       FindExSearchNameMatch, nullptr, 0);
+        if (h_ro == INVALID_HANDLE_VALUE) return false;
+        c.os_dir2 = (void*)h_ro;
+        if (find_win_ro_accept(c, native_fd)) {
+          memcpy(info, &native_fd, sizeof(WIN32_FIND_DATAW));
+          return true;
+        }
+      }
+      HANDLE h_ro = (HANDLE)c.os_dir2;
+      while (FindNextFileW(h_ro, &native_fd)) {
+        if (find_win_ro_accept(c, native_fd)) {
+          memcpy(info, &native_fd, sizeof(WIN32_FIND_DATAW));
+          return true;
+        }
+      }
+      FindClose(h_ro);
+      c.os_dir2 = nullptr;
+      return false;
+    }
+  }
 }
 #endif
 
@@ -4180,7 +4328,7 @@ bool find_advance_posix(int slot, void* info, char* matched_name,
       }
       struct stat st;
       char fullp[1100];
-      snprintf(fullp, sizeof(fullp), "%s/%s", c.host_path_mod[c.mod_dir_index], e->d_name);
+      snprintf(fullp, sizeof(fullp), "%s/%s", c.host_path_mod[c.mod_dir_index].c_str(), e->d_name);
       off_t sz = 0;
       bool isdir = (e->d_type == DT_DIR);
       i64 ct = 0, at = 0, mt = 0;
@@ -4393,6 +4541,29 @@ void* find_first_file(const u16* name, void* found) {
 
   snprintf(c.host_path, sizeof(c.host_path), "%s", ov);
   snprintf(c.host_path2, sizeof(c.host_path2), "%s", ro);
+  c.mod_dir_count = 0;
+  c.mod_dir_index = 0;
+  c.os_dir_mod.clear();
+  c.host_path_mod.clear();
+  {
+    const int n_overlays = trt_vfs_mod_overlay_count();
+    for (int i = n_overlays - 1; i >= 0; --i) {
+      char pfx[256] = {}, target[512] = {};
+      int is_redir = 0;
+      if (trt_vfs_get_mod_overlay(i, pfx, sizeof(pfx), target, sizeof(target), &is_redir) == 0 &&
+          !is_redir && (strcmp(pfx, "z:") == 0 || strcmp(pfx, "z") == 0)) {
+        char mod_dir_path[1024];
+        if (zrel[0]) snprintf(mod_dir_path, sizeof(mod_dir_path), "%s/%s", target, zrel);
+        else snprintf(mod_dir_path, sizeof(mod_dir_path), "%s", target);
+        int is_d = 0;
+        if (trt_vfs_stat(mod_dir_path, &is_d, nullptr) == 0 && is_d) {
+          c.os_dir_mod.push_back(nullptr);
+          c.host_path_mod.push_back(mod_dir_path);
+          ++c.mod_dir_count;
+        }
+      }
+    }
+  }
   WIN32_FIND_DATAW native_fd;
   if (ov[0]) {
     u16 wov[1100];
@@ -4405,30 +4576,25 @@ void* find_first_file(const u16* name, void* found) {
       g_find_used[slot] = true;
       char fnm[260];
       find_win_name_utf8(native_fd, fnm, sizeof(fnm));
-      find_seen_push(c, fnm);
-      memcpy(found, &native_fd, sizeof(WIN32_FIND_DATAW));
-      return (void*)(uintptr_t)(0x88800000u | (u32)slot);
-    }
-  }
-  if (ro[0] && !c.opaque_ro) {
-    u16 wro[1100];
-    find_win_build_pat(ro, pat, wro, 1100);
-    HANDLE h_ro = FindFirstFileExW((LPCWSTR)wro, FindExInfoStandard, &native_fd,
-                                   FindExSearchNameMatch, nullptr, 0);
-    if (h_ro != INVALID_HANDLE_VALUE) {
-      bool ok = find_win_ro_accept(c, native_fd);
-      while (!ok && FindNextFileW(h_ro, &native_fd))
-        ok = find_win_ro_accept(c, native_fd);
-      if (ok) {
-        c.os_dir2 = (void*)h_ro;
-        c.phase = 1;
-        g_find_used[slot] = true;
+      if (!find_skip_dot(fnm)) {
+        find_seen_push(c, fnm);
         memcpy(found, &native_fd, sizeof(WIN32_FIND_DATAW));
         return (void*)(uintptr_t)(0x88800000u | (u32)slot);
       }
-      FindClose(h_ro);
+      if (find_advance_win(slot, found)) {
+        return (void*)(uintptr_t)(0x88800000u | (u32)slot);
+      }
+      find_free(slot);
+      err_ref_for_current_thread() = 2;
+      return (void*)(uintptr_t)-1;
     }
   }
+  c.phase = (c.mod_dir_count > 0) ? 1 : 2;
+  g_find_used[slot] = true;
+  if (find_advance_win(slot, found)) {
+    return (void*)(uintptr_t)(0x88800000u | (u32)slot);
+  }
+  find_free(slot);
   err_ref_for_current_thread() = 2;
   return (void*)(uintptr_t)-1;
 #else
@@ -4461,12 +4627,10 @@ void* find_first_file(const u16* name, void* found) {
     DIR* d_ro = (ro[0] && !c.opaque_ro) ? opendir(ro) : nullptr;
     c.mod_dir_count = 0;
     c.mod_dir_index = 0;
-    for (int i = 0; i < 16; ++i) {
-      c.os_dir_mod[i] = nullptr;
-      c.host_path_mod[i][0] = 0;
-    }
+    c.os_dir_mod.clear();
+    c.host_path_mod.clear();
     int n_overlays = trt_vfs_mod_overlay_count();
-    for (int i = 0; i < n_overlays && c.mod_dir_count < 16; ++i) {
+    for (int i = n_overlays - 1; i >= 0; --i) {
       char pfx[256] = {}, target[512] = {};
       int is_redir = 0;
       if (trt_vfs_get_mod_overlay(i, pfx, sizeof(pfx), target, sizeof(target), &is_redir) == 0 &&
@@ -4476,9 +4640,9 @@ void* find_first_file(const u16* name, void* found) {
         else snprintf(mod_dir_path, sizeof(mod_dir_path), "%s", target);
         DIR* d_mod = opendir(mod_dir_path);
         if (d_mod) {
-          int idx = c.mod_dir_count++;
-          c.os_dir_mod[idx] = d_mod;
-          snprintf(c.host_path_mod[idx], sizeof(c.host_path_mod[idx]), "%s", mod_dir_path);
+          c.os_dir_mod.push_back(d_mod);
+          c.host_path_mod.push_back(mod_dir_path);
+          ++c.mod_dir_count;
         }
       }
     }
@@ -8691,56 +8855,11 @@ int TRT_STDCALL trt_FindNextFileW(void* handle, void* info) {
     return 1;
   }
 #if defined(_WIN32)
-  find_ctx& c = g_find_ctx[slot];
-  WIN32_FIND_DATAW native_fd;
-  if (c.phase == 0) {
-    if (c.os_dir && FindNextFileW((HANDLE)c.os_dir, &native_fd)) {
-      if (c.is_z) {
-        char fnm[260];
-        find_win_name_utf8(native_fd, fnm, sizeof(fnm));
-        find_seen_push(c, fnm);
-      }
-      memcpy(info, &native_fd, sizeof(WIN32_FIND_DATAW));
-      return 1;
-    }
-    if (c.os_dir) { FindClose((HANDLE)c.os_dir); c.os_dir = nullptr; }
-    if (!c.is_z || c.opaque_ro || !c.host_path2[0]) {
-      err_ref_for_current_thread() = 18;  // NO_MORE_FILES
-      return 0;
-    }
-    c.phase = 1;
-    u16 wro[1100];
-    find_win_build_pat(c.host_path2, c.pattern, wro, 1100);
-    HANDLE h_ro = FindFirstFileExW((LPCWSTR)wro, FindExInfoStandard, &native_fd,
-                                   FindExSearchNameMatch, nullptr, 0);
-    if (h_ro == INVALID_HANDLE_VALUE) {
-      err_ref_for_current_thread() = 18;
-      return 0;
-    }
-    c.os_dir2 = (void*)h_ro;
-    bool ok = find_win_ro_accept(c, native_fd);
-    while (!ok && FindNextFileW(h_ro, &native_fd))
-      ok = find_win_ro_accept(c, native_fd);
-    if (!ok) {
-      FindClose(h_ro);
-      c.os_dir2 = nullptr;
-      err_ref_for_current_thread() = 18;
-      return 0;
-    }
-    memcpy(info, &native_fd, sizeof(WIN32_FIND_DATAW));
-    return 1;
-  }
-  if (!c.os_dir2) {
-    err_ref_for_current_thread() = 18;
+  if (!find_advance_win(slot, info)) {
+    err_ref_for_current_thread() = 18;  // NO_MORE_FILES
     return 0;
   }
-  while (FindNextFileW((HANDLE)c.os_dir2, &native_fd)) {
-    if (!find_win_ro_accept(c, native_fd)) continue;
-    memcpy(info, &native_fd, sizeof(WIN32_FIND_DATAW));
-    return 1;
-  }
-  err_ref_for_current_thread() = 18;
-  return 0;
+  return 1;
 #else
   if (!find_advance_posix(slot, info, nullptr, 0)) {
     err_ref_for_current_thread() = 18;  // ERROR_NO_MORE_FILES

@@ -1487,11 +1487,13 @@ void draw_library_screen() {
     draw_top_specular_rim(right_x, top_y, right_w, sc(24.0f), 0.34f);
     stroke_rrect(right_x, top_y, right_w, insp_h, sc(24.0f), g_br_border_hi, sc(1.2f));
 
-    const std::wstring top_tag =
+    const std::wstring base_tag =
         gm.is_external
             ? ((gm.source_badge.empty() ? L"USB DRIVE" : gm.source_badge) + L"  ·  " +
                (gm.engine_type.empty() ? L"XBOX DEV MODE READY" : gm.engine_type))
             : (gm.engine_type.empty() ? L"XBOX DEV MODE READY" : gm.engine_type);
+    const std::wstring top_tag =
+        gm.mod_badge.empty() ? base_tag : (base_tag + L"  ·  " + gm.mod_badge);
     text_out_line(g_f_small, right_x + sx(26.0f), top_y + sy(20.0f), right_w * 0.64f,
                   sy(22.0f), top_tag.c_str(),
                   g_br_accent, DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -1568,6 +1570,20 @@ void draw_library_screen() {
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                     DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
+
+    // Per-game Mod profile / toggle pill
+    const float mod_x = right_x + sx(762.0f);
+    const float mod_w = sx(188.0f);
+    if (mod_x + mod_w <= right_x + right_w - sx(16.0f)) {
+      fill_rrect(mod_x, by, mod_w, sy(40.0f), sy(20.0f), g_br_glass2);
+      stroke_rrect(mod_x, by, mod_w, sy(40.0f), sy(20.0f),
+                   ptr_in(mod_x, by, mod_w, sy(40.0f)) ? g_br_white : g_br_border_hi,
+                   sc(1.0f));
+      std::wstring mod_lbl = gm.mod_badge.empty() ? L"Mods: default" : gm.mod_badge;
+      text_out_line(g_f_small, mod_x + sx(10.0f), by, mod_w - sx(20.0f), sy(40.0f),
+                    mod_lbl.c_str(), g_br_accent, DWRITE_TEXT_ALIGNMENT_CENTER,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    }
   }
 
   // Right Bottom: 4-Column Cover Art Grid
@@ -1613,6 +1629,7 @@ void draw_library_screen() {
   draw_controller_footer({{L'A', L"Play Selected"},
                           {L'X', L"Switch Exe"},
                           {L'Y', L"Rescan Library"},
+                          {L'M', L"Mod Profile"},
                           {L'B', L"Back to Home"}});
 }
 
@@ -2836,6 +2853,9 @@ ui_click ui_hit_test(int x, int y) {
                        g_selected < (int)g_games.size() &&
                        g_games[g_selected].is_external;
       return {ext ? ui_click_type::install_usb_game : ui_click_type::delete_game, g_selected};
+    }
+    if (hits(right_x + sx(762.0f), by, sx(188.0f), sy(40.0f))) {
+      return {ui_click_type::cycle_mods, g_selected};
     }
     const int cols = 4;
     const float gpad = sx(18.0f), cgap = sx(16.0f);

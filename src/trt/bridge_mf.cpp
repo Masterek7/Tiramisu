@@ -6,6 +6,7 @@
 // cleanly, inspect real media type attributes, and observe clean EOS without
 // hanging or dereferencing null vtables.
 #include "bridge_mf.h"
+#include "audio_codecs.h"
 #include "bridge_ole.h"
 #include "images.h"
 #include "trt.h"
@@ -63,6 +64,21 @@ const u8 k_MF_MT_FRAME_RATE[16] = {
 // MF_PD_DURATION: {6c990d33-bb8e-477a-8598-0d5d96fcd88a}
 const u8 k_MF_PD_DURATION[16] = {
     0x33,0x0d,0x99,0x6c, 0x8e,0xbb, 0x7a,0x47, 0x85,0x98, 0x0d,0x5d,0x96,0xfc,0xd8,0x8a};
+// MF_MT_AUDIO_NUM_CHANNELS: {37e48bf5-645e-4c5b-89de-ada9e29b696a}
+const u8 k_MF_MT_AUDIO_NUM_CHANNELS[16] = {
+    0xf5,0x8b,0xe4,0x37, 0x5e,0x64, 0x5b,0x4c, 0x89,0xde, 0xad,0xa9,0xe2,0x9b,0x69,0x6a};
+// MF_MT_AUDIO_SAMPLES_PER_SECOND: {5faeeae7-0290-4c31-9e8a-c534f68d9dba}
+const u8 k_MF_MT_AUDIO_SAMPLES_PER_SECOND[16] = {
+    0xe7,0xea,0xae,0x5f, 0x90,0x02, 0x31,0x4c, 0x9e,0x8a, 0xc5,0x34,0xf6,0x8d,0x9d,0xba};
+// MF_MT_AUDIO_AVG_BYTES_PER_SECOND: {1aab75c8-cfef-451c-ab95-ac034b8e1731}
+const u8 k_MF_MT_AUDIO_AVG_BYTES_PER_SECOND[16] = {
+    0xc8,0x75,0xab,0x1a, 0xef,0xcf, 0x1c,0x45, 0xab,0x95, 0xac,0x03,0x4b,0x8e,0x17,0x31};
+// MF_MT_AUDIO_BLOCK_ALIGNMENT: {322de230-9eeb-43bd-ab7a-ff412251541d}
+const u8 k_MF_MT_AUDIO_BLOCK_ALIGNMENT[16] = {
+    0x30,0xe2,0x2d,0x32, 0xeb,0x9e, 0xbd,0x43, 0xab,0x7a, 0xff,0x41,0x22,0x51,0x54,0x1d};
+// MF_MT_AUDIO_BITS_PER_SAMPLE: {f2deb57f-40fa-4764-aa33-ed4f2d1ff669}
+const u8 k_MF_MT_AUDIO_BITS_PER_SAMPLE[16] = {
+    0x7f,0xb5,0xde,0xf2, 0xfa,0x40, 0x64,0x47, 0xaa,0x33, 0xed,0x4f,0x2d,0x1f,0xf6,0x69};
 
 // ============================================================================
 // Attribute store backing IMFAttributes / IMFMediaType / IMFSample
@@ -825,25 +841,91 @@ const void* g_mfdxmgr_vtbl[10] = {
 };
 
 // ============================================================================
-// IMFSourceReader (honest stream metadata + clean EOS on ReadSample)
+// IMFSourceReader (real audio decoding via audio_codecs + honest video EOS)
 // ============================================================================
 struct mf_source_reader {
   const void** vtbl = nullptr;
   std::atomic<u32> ref{1};
   bool video_sel = true;
   bool audio_sel = true;
+  bool has_audio = false;
+  u32 rate = 44100;
+  u32 channels = 2;
+  size_t frame_pos = 0;
+  size_t total_frames = 0;
+  std::vector<int16_t> pcm;
 };
 
-static void* make_default_media_type(bool video) {
+static bool mfsr_try_decode_bytes(mf_source_reader* sr, const u8* data, size_t len) {
+  if (!sr || !data || len == 0) return false;
+  trt_decoded_pcm dec{};
+  if (trt_decode_audio_buffer(data, len, &dec) != 0 || !dec.samples || dec.frames == 0) {
+    if (dec.samples) free(dec.samples);
+    return false;
+  }
+  sr->rate = dec.rate ? dec.rate : 44100u;
+  sr->channels = dec.channels ? dec.channels : 2u;
+  sr->total_frames = dec.frames;
+  sr->frame_pos = 0;
+  sr->pcm.assign(dec.samples, dec.samples + static_cast<size_t>(dec.frames) * sr->channels);
+  free(dec.samples);
+  sr->has_audio = true;
+  sr->video_sel = false;
+  sr->audio_sel = true;
+  return true;
+}
+
+static bool mf_read_url_bytes(const u16* url, std::vector<u8>* out) {
+  if (!url || !out) return false;
+  char host_path[1024] = {};
+  if (trt_vfs_resolve_utf16_rw(url, 0, host_path, sizeof(host_path)) != 0)
+    host_path[0] = 0;
+  FILE* fp = host_path[0] ? fopen(host_path, "rb") : nullptr;
+  if (!fp) {
+    char utf8[1024] = {};
+    if (trt_utf16_to_utf8(url, utf8, sizeof(utf8)) == 0 && utf8[0] == '/') {
+      fp = fopen(utf8, "rb");
+    }
+  }
+  if (!fp) return false;
+  fseek(fp, 0, SEEK_END);
+  const long sz = ftell(fp);
+  fseek(fp, 0, SEEK_SET);
+  if (sz <= 0 || sz > (64L << 20)) {
+    fclose(fp);
+    return false;
+  }
+  out->resize((size_t)sz);
+  const size_t got = fread(out->data(), 1, out->size(), fp);
+  fclose(fp);
+  out->resize(got);
+  return got > 0;
+}
+
+static void* make_audio_media_type(u32 rate, u32 channels) {
   auto* mt = new mf_attr_obj();
   mt->vtbl = g_mfmediatype_vtbl;
   mt->is_media_type = true;
-  mfa_SetGUID(mt, k_MF_MT_MAJOR_TYPE, video ? k_MFMediaType_Video : k_MFMediaType_Audio);
-  mfa_SetGUID(mt, k_MF_MT_SUBTYPE, video ? k_MFVideoFormat_RGB32 : k_MFAudioFormat_PCM);
-  if (video) {
-    mfa_SetUINT64(mt, k_MF_MT_FRAME_SIZE, ((u64)1280u << 32) | 720u);
-    mfa_SetUINT64(mt, k_MF_MT_FRAME_RATE, ((u64)30u << 32) | 1u);
-  }
+  mfa_SetGUID(mt, k_MF_MT_MAJOR_TYPE, k_MFMediaType_Audio);
+  mfa_SetGUID(mt, k_MF_MT_SUBTYPE, k_MFAudioFormat_PCM);
+  const u32 block_align = channels * 2u;
+  mfa_SetUINT32(mt, k_MF_MT_AUDIO_NUM_CHANNELS, channels);
+  mfa_SetUINT32(mt, k_MF_MT_AUDIO_SAMPLES_PER_SECOND, rate);
+  mfa_SetUINT32(mt, k_MF_MT_AUDIO_BITS_PER_SAMPLE, 16u);
+  mfa_SetUINT32(mt, k_MF_MT_AUDIO_BLOCK_ALIGNMENT, block_align);
+  mfa_SetUINT32(mt, k_MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate * block_align);
+  return mt;
+}
+
+static void* make_default_media_type(bool video) {
+  if (!video) return make_audio_media_type(44100u, 2u);
+  auto* mt = new mf_attr_obj();
+  mt->vtbl = g_mfmediatype_vtbl;
+  mt->is_media_type = true;
+  mfa_SetGUID(mt, k_MF_MT_MAJOR_TYPE, k_MFMediaType_Video);
+  mfa_SetGUID(mt, k_MF_MT_SUBTYPE, k_MFVideoFormat_RGB32);
+  mfa_SetUINT64(mt, k_MF_MT_FRAME_SIZE, ((u64)1280u << 32) | 720u);
+  mfa_SetUINT64(mt, k_MF_MT_FRAME_RATE, ((u64)30u << 32) | 1u);
   return mt;
 }
 
@@ -865,6 +947,10 @@ u32 TRT_GUEST_ABI mfsr_Release(void* s) {
 i32 TRT_GUEST_ABI mfsr_GetStreamSelection(void* s, u32 idx, int* sel) {
   if (!sel) return E_POINTER_;
   auto* r = (mf_source_reader*)s;
+  if (r->has_audio) {
+    if (idx == 0 || idx == 0xFFFFFFFDu) { *sel = r->audio_sel ? 1 : 0; return S_OK_; }
+    return MF_E_INVALIDINDEX_;
+  }
   if (idx == 0 || idx == 0xFFFFFFFCu) *sel = r->video_sel ? 1 : 0;
   else if (idx == 1 || idx == 0xFFFFFFFDu) *sel = r->audio_sel ? 1 : 0;
   else return MF_E_INVALIDINDEX_;
@@ -872,17 +958,32 @@ i32 TRT_GUEST_ABI mfsr_GetStreamSelection(void* s, u32 idx, int* sel) {
 }
 i32 TRT_GUEST_ABI mfsr_SetStreamSelection(void* s, u32 idx, int sel) {
   auto* r = (mf_source_reader*)s;
+  if (r->has_audio) {
+    if (idx == 0 || idx == 0xFFFFFFFDu || idx == 0xFFFFFFFEu) {
+      r->audio_sel = (sel != 0);
+      return S_OK_;
+    }
+    return MF_E_INVALIDINDEX_;
+  }
   if (idx == 0 || idx == 0xFFFFFFFCu) r->video_sel = (sel != 0);
   else if (idx == 1 || idx == 0xFFFFFFFDu) r->audio_sel = (sel != 0);
   else if (idx == 0xFFFFFFFEu) r->video_sel = r->audio_sel = (sel != 0);
   else return MF_E_INVALIDINDEX_;
   return S_OK_;
 }
-i32 TRT_GUEST_ABI mfsr_GetNativeMediaType(void*, u32 stream_idx, u32 type_idx,
+i32 TRT_GUEST_ABI mfsr_GetNativeMediaType(void* s, u32 stream_idx, u32 type_idx,
                                           void** out) {
   if (!out) return E_POINTER_;
   *out = nullptr;
   if (type_idx != 0) return MF_E_NO_MORE_TYPES_;
+  auto* r = (mf_source_reader*)s;
+  if (r->has_audio) {
+    if (stream_idx == 0 || stream_idx == 0xFFFFFFFDu) {
+      *out = make_audio_media_type(r->rate, r->channels);
+      return S_OK_;
+    }
+    return MF_E_INVALIDINDEX_;
+  }
   if (stream_idx == 0 || stream_idx == 0xFFFFFFFCu) {
     *out = make_default_media_type(true);
     return S_OK_;
@@ -897,30 +998,91 @@ i32 TRT_GUEST_ABI mfsr_GetCurrentMediaType(void* s, u32 stream_idx, void** out) 
   return mfsr_GetNativeMediaType(s, stream_idx, 0, out);
 }
 i32 TRT_GUEST_ABI mfsr_SetCurrentMediaType(void*, u32, u32*, void*) { return S_OK_; }
-i32 TRT_GUEST_ABI mfsr_SetCurrentPosition(void*, const u8*, const void*) {
+i32 TRT_GUEST_ABI mfsr_SetCurrentPosition(void* s, const u8*, const void* pv) {
+  auto* r = (mf_source_reader*)s;
+  if (!r->has_audio || !pv) return S_OK_;
+  const u16 vt = *(const u16*)pv;
+  i64 pos_100ns = 0;
+  if (vt == 20 /*VT_I8*/ || vt == 21 /*VT_UI8*/) {
+    memcpy(&pos_100ns, (const u8*)pv + 8, sizeof(pos_100ns));
+  }
+  if (pos_100ns <= 0) {
+    r->frame_pos = 0;
+  } else {
+    const size_t target = (size_t)(((u64)pos_100ns * (u64)r->rate) / 10000000ULL);
+    r->frame_pos = (target <= r->total_frames) ? target : r->total_frames;
+  }
   return S_OK_;
 }
-i32 TRT_GUEST_ABI mfsr_ReadSample(void*, u32 stream_idx, u32 flags,
+i32 TRT_GUEST_ABI mfsr_ReadSample(void* s, u32 stream_idx, u32 flags,
                                   u32* actual_stream, u32* stream_flags,
                                   i64* ts, void** sample) {
   (void)flags;
+  auto* r = (mf_source_reader*)s;
+  if (r->has_audio) {
+    const u32 out_stream = 0u;
+    if (actual_stream) *actual_stream = out_stream;
+    const bool want_audio = (stream_idx == 0u || stream_idx == 0xFFFFFFFDu ||
+                             stream_idx == 0xFFFFFFFEu);
+    if (!want_audio || !r->audio_sel || r->frame_pos >= r->total_frames) {
+      if (stream_flags) *stream_flags = 0x2u;  // MF_SOURCE_READERF_ENDOFSTREAM
+      if (ts) *ts = 0;
+      if (sample) *sample = nullptr;
+      return S_OK_;
+    }
+    const size_t rem = r->total_frames - r->frame_pos;
+    const size_t chunk = rem < 4096u ? rem : 4096u;
+    const u32 bytes = (u32)(chunk * r->channels * sizeof(int16_t));
+    auto* buf = new mf_buffer_obj();
+    buf->vtbl = g_mfbuffer_vtbl;
+    buf->data.resize(bytes);
+    if (bytes > 0) {
+      memcpy(buf->data.data(), r->pcm.data() + r->frame_pos * r->channels, bytes);
+    }
+    buf->cur_len = bytes;
+
+    auto* smp = new mf_attr_obj();
+    smp->vtbl = g_mfsample_vtbl;
+    smp->is_sample = true;
+    const i64 stime = (i64)(((u64)r->frame_pos * 10000000ULL) / (u64)r->rate);
+    const i64 sdur = (i64)(((u64)chunk * 10000000ULL) / (u64)r->rate);
+    smp->sample_time = stime;
+    smp->sample_duration = sdur;
+    smp->sample_buffers.push_back(buf);  // transfers ownership of ref=1
+
+    r->frame_pos += chunk;
+    if (stream_flags) *stream_flags = 0u;
+    if (ts) *ts = stime;
+    if (sample) *sample = smp;
+    else mfa_Release(smp);
+    return S_OK_;
+  }
   if (actual_stream) *actual_stream = (stream_idx == 0xFFFFFFFDu || stream_idx == 1) ? 1u : 0u;
   if (stream_flags) *stream_flags = 0x2u;  // MF_SOURCE_READERF_ENDOFSTREAM
   if (ts) *ts = 0;
   if (sample) *sample = nullptr;
   return S_OK_;
 }
-i32 TRT_GUEST_ABI mfsr_Flush(void*, u32) { return S_OK_; }
+i32 TRT_GUEST_ABI mfsr_Flush(void* s, u32) {
+  auto* r = (mf_source_reader*)s;
+  if (r->has_audio) r->frame_pos = 0;
+  return S_OK_;
+}
 i32 TRT_GUEST_ABI mfsr_GetServiceForStream(void*, u32, const u8*, const u8*, void** out) {
   if (out) *out = nullptr;
   return E_NOTIMPL_;
 }
-i32 TRT_GUEST_ABI mfsr_GetPresentationAttribute(void*, u32, const u8* guid, void* pv) {
+i32 TRT_GUEST_ABI mfsr_GetPresentationAttribute(void* s, u32, const u8* guid, void* pv) {
   if (!guid || !pv) return E_POINTER_;
+  auto* r = (mf_source_reader*)s;
   if (memcmp(guid, k_MF_PD_DURATION, 16) == 0) {
     memset(pv, 0, 24);
     *(u16*)pv = 21;  // VT_UI8
-    *(u64*)((u8*)pv + 8) = 10000000ULL;
+    u64 dur = 10000000ULL;
+    if (r->has_audio && r->rate > 0) {
+      dur = ((u64)r->total_frames * 10000000ULL) / (u64)r->rate;
+    }
+    *(u64*)((u8*)pv + 8) = dur;
     return S_OK_;
   }
   return MF_E_ATTRIBUTENOTFOUND_;
@@ -1037,24 +1199,48 @@ i32 TRT_GUEST_ABI mf_MFCreateDXGIDeviceManager(u32* reset_token, void** out) {
   *out = m;
   return S_OK_;
 }
+static bool mf_read_all_from_bytestream(void* bs, std::vector<u8>* out);
+static const std::vector<u8>* mf_mediasource_bytes(void* ms);
+
 i32 TRT_GUEST_ABI mf_MFCreateSourceReaderFromURL(const u16* url, void* attrs,
                                                  void** out) {
-  (void)url; (void)attrs;
+  (void)attrs;
   if (!out) return E_POINTER_;
   auto* sr = new mf_source_reader();
   sr->vtbl = g_mfsr_vtbl;
+  if (url) {
+    std::vector<u8> raw;
+    if (mf_read_url_bytes(url, &raw)) {
+      mfsr_try_decode_bytes(sr, raw.data(), raw.size());
+    }
+  }
   *out = sr;
   return S_OK_;
 }
 i32 TRT_GUEST_ABI mf_MFCreateSourceReaderFromByteStream(void* bs, void* attrs,
                                                         void** out) {
-  (void)bs; (void)attrs;
-  return mf_MFCreateSourceReaderFromURL(nullptr, attrs, out);
+  (void)attrs;
+  if (!out) return E_POINTER_;
+  auto* sr = new mf_source_reader();
+  sr->vtbl = g_mfsr_vtbl;
+  std::vector<u8> raw;
+  if (bs && mf_read_all_from_bytestream(bs, &raw)) {
+    mfsr_try_decode_bytes(sr, raw.data(), raw.size());
+  }
+  *out = sr;
+  return S_OK_;
 }
 i32 TRT_GUEST_ABI mf_MFCreateSourceReaderFromMediaSource(void* ms, void* attrs,
                                                          void** out) {
-  (void)ms; (void)attrs;
-  return mf_MFCreateSourceReaderFromURL(nullptr, attrs, out);
+  (void)attrs;
+  if (!out) return E_POINTER_;
+  auto* sr = new mf_source_reader();
+  sr->vtbl = g_mfsr_vtbl;
+  if (const auto* raw = mf_mediasource_bytes(ms); raw && !raw->empty()) {
+    mfsr_try_decode_bytes(sr, raw->data(), raw->size());
+  }
+  *out = sr;
+  return S_OK_;
 }
 // MAKEFOURCC: an uncompressed video format is named as a FOURCC, and the
 // D3D9 numeric formats are the small integers. Same encoding mfapi.h uses.
@@ -1307,7 +1493,26 @@ const void* g_mfbytestream_vtbl[18] = {
 struct mf_mediasource_obj {
   const void** vtbl = nullptr;
   std::atomic<u32> ref{1};
+  std::vector<u8> raw_bytes;
 };
+
+static bool mf_read_all_from_bytestream(void* bs_ptr, std::vector<u8>* out) {
+  if (!bs_ptr || !out) return false;
+  auto* b = (mf_bytestream_obj*)bs_ptr;
+  if (!b->fp || b->length == 0 || b->length > (64ULL << 20)) return false;
+  const long saved = ftell(b->fp);
+  fseek(b->fp, 0, SEEK_SET);
+  out->resize((size_t)b->length);
+  const size_t got = fread(out->data(), 1, out->size(), b->fp);
+  if (saved >= 0) fseek(b->fp, saved, SEEK_SET);
+  out->resize(got);
+  return got > 0;
+}
+
+static const std::vector<u8>* mf_mediasource_bytes(void* ms_ptr) {
+  if (!ms_ptr) return nullptr;
+  return &((mf_mediasource_obj*)ms_ptr)->raw_bytes;
+}
 i32 TRT_GUEST_ABI mfms_QI(void* s, const u8*, void** out) {
   if (!out) return E_POINTER_;
   *out = s;
@@ -1450,17 +1655,26 @@ i32 TRT_GUEST_ABI mfsres_CreateObjectFromURL(void*, const u16* url, u32 flags,
     *out = bs;
     return S_OK_;
   }
+  std::vector<u8> raw;
+  if (bs->fp) mf_read_all_from_bytestream(bs, &raw);
   mfbs_Release(bs);
   if (obj_type) *obj_type = 1u;  // MF_OBJECT_MEDIASOURCE
-  *out = create_resolved_object(flags, obj_type);
+  auto* ms = (mf_mediasource_obj*)create_resolved_object(flags, obj_type);
+  ms->raw_bytes = std::move(raw);
+  *out = ms;
   return S_OK_;
 }
 
 i32 TRT_GUEST_ABI mfsres_CreateObjectFromByteStream(void*, void* stream, const u16* url,
                                                    u32 flags, void* props, u32* obj_type, void** out) {
-  (void)stream; (void)url; (void)props;
+  (void)url; (void)props;
   if (!out) return E_POINTER_;
-  *out = create_resolved_object(flags, obj_type);
+  void* obj = create_resolved_object(flags, obj_type);
+  if (!(flags & 0x02u) && stream) {
+    auto* ms = (mf_mediasource_obj*)obj;
+    mf_read_all_from_bytestream(stream, &ms->raw_bytes);
+  }
+  *out = obj;
   return S_OK_;
 }
 

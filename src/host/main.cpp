@@ -15,6 +15,7 @@
 #include "ui_sfx.h"
 #include "cover_art.h"
 #include "game_library.h"
+#include "mod_manager.h"
 #include "usb_storage.h"
 #include "portal_drop.h"
 #include "webxfer.h"
@@ -692,6 +693,32 @@ void cycle_selected_input(int idx) {
     if (inf) inf << ge.input_mode << "\n";
   }
   longan::ui_toast(u82ws(ge.name + " input -> " + ge.input_mode), 2.5f);
+}
+
+void cycle_selected_mods(int idx) {
+  if (idx < 0 || idx >= static_cast<int>(g_games.size())) return;
+  const auto& ge = g_games[idx];
+  longan::mod_game_state st;
+  longan::mod_mgr_load_state(g_local_state, ge.dir, ge.name, &st);
+  if (st.profiles.empty()) st.profiles = {"default", "vanilla"};
+  int cur = 0;
+  for (int i = 0; i < static_cast<int>(st.profiles.size()); ++i) {
+    if (_stricmp(st.profiles[i].c_str(), st.active_profile.c_str()) == 0) {
+      cur = i;
+      break;
+    }
+  }
+  const std::string& next_prof = st.profiles[(cur + 1) % static_cast<int>(st.profiles.size())];
+  longan::mod_mgr_set_profile(g_local_state, ge.dir, ge.name, next_prof);
+  longan::mod_mgr_load_state(g_local_state, ge.dir, ge.name, &st);
+  std::string msg = ge.name + " mods -> " + st.active_profile;
+  if (_stricmp(st.active_profile.c_str(), "vanilla") == 0) {
+    msg += " (all disabled)";
+  } else {
+    msg += " (" + std::to_string(st.enabled_count()) + "/" +
+           std::to_string(st.mods.size()) + " active)";
+  }
+  longan::ui_toast(u82ws(msg), 2.8f);
 }
 
 void rescan_games() {
@@ -1514,6 +1541,8 @@ guest_run_result run_game(const std::string& name, const std::string& exe,
   trt_vfs_unmount_image("d:");
   // A game can ship its own defaults. The writable profile for this source
   // layers user overrides on top, including for read-only games and discs.
+  std::string fallback_mod_profile;
+  std::string fallback_mod_path;
   {
     const auto titles_dir = longan::settings_title_profile_dir(
         g_local_state, image.empty() ? game_dir : image);
@@ -1546,81 +1575,43 @@ guest_run_result run_game(const std::string& name, const std::string& exe,
       longan::log_line(pline);
     }
 
-    // Mod overlay arming: loose-file overrides and mod loader subtree redirects
-    trt_vfs_clear_mod_overlays();
-    if (longan::trt_settings_mods_enabled()) {
-      std::string mprofile = longan::trt_settings_mod_profile();
-      std::string mpath = longan::trt_settings_mod_path();
-      if (mprofile.empty()) {
-        const std::string pfiles[] = {
-          titles_dir + "\\mod_profile.txt",
-          g_local_state + "\\mod_profile.txt"
-        };
-        for (const auto& pf : pfiles) {
-          FILE* fp = fopen(pf.c_str(), "rb");
-          if (fp) {
-            char pbuf[256] = {};
-            if (fgets(pbuf, sizeof(pbuf), fp)) {
-              size_t plen = strlen(pbuf);
-              while (plen > 0 && (pbuf[plen-1] == '\r' || pbuf[plen-1] == '\n' || pbuf[plen-1] == ' '))
-                pbuf[--plen] = 0;
-              mprofile = pbuf;
-            }
-            fclose(fp);
-            if (!mprofile.empty()) break;
+    // Legacy per-title mod folder discovery (fallback if no managed mods armed).
+    fallback_mod_profile = longan::trt_settings_mod_profile();
+    fallback_mod_path = longan::trt_settings_mod_path();
+    if (fallback_mod_profile.empty()) {
+      const std::string pfiles[] = {
+        titles_dir + "\\mod_profile.txt",
+        g_local_state + "\\mod_profile.txt"
+      };
+      for (const auto& pf : pfiles) {
+        FILE* fp = fopen(pf.c_str(), "rb");
+        if (fp) {
+          char pbuf[256] = {};
+          if (fgets(pbuf, sizeof(pbuf), fp)) {
+            size_t plen = strlen(pbuf);
+            while (plen > 0 && (pbuf[plen-1] == '\r' || pbuf[plen-1] == '\n' || pbuf[plen-1] == ' '))
+              pbuf[--plen] = 0;
+            fallback_mod_profile = pbuf;
           }
+          fclose(fp);
+          if (!fallback_mod_profile.empty()) break;
         }
       }
-
-      std::string candidate_dir;
+    }
+    if (fallback_mod_path.empty()) {
       int is_dir = 0;
-      if (!mpath.empty() && trt_vfs_stat(mpath.c_str(), &is_dir, nullptr) == 0 && is_dir) {
-        candidate_dir = mpath;
-      } else {
-        const std::string p_name = mprofile.empty() ? "default" : mprofile;
-        const std::string checks[] = {
-          titles_dir + "\\mods\\" + p_name,
-          titles_dir + "\\mods",
-          game_dir + "\\mods\\" + p_name,
-          game_dir + "\\mods",
-          g_local_state + "\\mods\\" + name + "\\" + p_name,
-          g_local_state + "\\mods\\" + p_name
-        };
-        for (const auto& c : checks) {
-          if (trt_vfs_stat(c.c_str(), &is_dir, nullptr) == 0 && is_dir) {
-            candidate_dir = c;
-            break;
-          }
+      const std::string p_name = fallback_mod_profile.empty() ? "default" : fallback_mod_profile;
+      const std::string checks[] = {
+        titles_dir + "\\mods\\" + p_name,
+        titles_dir + "\\mods",
+        game_dir + "\\mods\\" + p_name,
+        game_dir + "\\mods"
+      };
+      for (const auto& c : checks) {
+        if (trt_vfs_stat(c.c_str(), &is_dir, nullptr) == 0 && is_dir) {
+          fallback_mod_path = c;
+          break;
         }
-      }
-
-      if (!candidate_dir.empty()) {
-        trt_vfs_set_mod_profile(mprofile.empty() ? "default" : mprofile.c_str());
-        trt_vfs_mount_mod_overlay("z:", candidate_dir.c_str(), 0);
-
-        std::string sub_mods = candidate_dir + "/Mods";
-        if (trt_vfs_stat(sub_mods.c_str(), &is_dir, nullptr) != 0)
-          sub_mods = candidate_dir + "/shimloader/mod";
-        if (trt_vfs_stat(sub_mods.c_str(), &is_dir, nullptr) == 0 && is_dir) {
-          trt_vfs_mount_mod_overlay("z:\\Mods", sub_mods.c_str(), 1);
-        }
-
-        std::string sub_paks = candidate_dir + "/LogicMods";
-        if (trt_vfs_stat(sub_paks.c_str(), &is_dir, nullptr) != 0)
-          sub_paks = candidate_dir + "/shimloader/pak";
-        if (trt_vfs_stat(sub_paks.c_str(), &is_dir, nullptr) == 0 && is_dir) {
-          trt_vfs_mount_mod_overlay("z:\\LogicMods", sub_paks.c_str(), 1);
-        }
-
-        std::string sub_bepinex = candidate_dir + "/BepInEx";
-        if (trt_vfs_stat(sub_bepinex.c_str(), &is_dir, nullptr) == 0 && is_dir) {
-          trt_vfs_mount_mod_overlay("z:\\BepInEx", sub_bepinex.c_str(), 1);
-        }
-
-        char mline[600];
-        snprintf(mline, sizeof(mline), "profile: mod overlay armed (profile='%s', dir='%s')",
-                 trt_vfs_get_mod_profile(), candidate_dir.c_str());
-        longan::log_line(mline);
       }
     }
   }
@@ -1646,6 +1637,14 @@ guest_run_result run_game(const std::string& name, const std::string& exe,
       snprintf(r.detail, sizeof(r.detail), "Could not mount the selected disc image");
       return r;
     }
+  }
+  {
+    std::string mod_summary;
+    longan::mod_mgr_arm_vfs(g_local_state, game_dir, name, image_mounted,
+                            longan::trt_settings_mods_enabled(),
+                            fallback_mod_profile, fallback_mod_path,
+                            &mod_summary);
+    longan::log_line(("mods: " + mod_summary).c_str());
   }
   checkpoint_phase(longan::launch_phase::mounted);
   trt_bridge_set_exe_path(guest_exe.c_str());
@@ -1919,8 +1918,23 @@ guest_run_result run_game(const std::string& name, const std::string& exe,
 
   if (is_managed) {
     longan::log_line("trt: managed exe detected, routing to Mono");
+    std::vector<std::string> mono_mod_dirs;
+    std::string mono_preloader;
+    std::string mono_exe = exe_path;
+    if (longan::trt_settings_mods_enabled()) {
+      longan::mod_mgr_collect_mono_config(g_local_state, game_dir, name,
+                                          guest_exe, exe_path, &mono_mod_dirs,
+                                          &mono_preloader, &mono_exe);
+    }
+    std::vector<const char*> mono_mod_ptrs;
+    mono_mod_ptrs.reserve(mono_mod_dirs.size());
+    for (const auto& md : mono_mod_dirs) mono_mod_ptrs.push_back(md.c_str());
+
     trt_mono_config mcfg = {};
-    mcfg.exe_path = exe_path.c_str();
+    mcfg.exe_path = mono_exe.c_str();
+    mcfg.mod_dirs = mono_mod_ptrs.empty() ? nullptr : mono_mod_ptrs.data();
+    mcfg.mod_dir_count = static_cast<int>(mono_mod_ptrs.size());
+    mcfg.preloader_assembly = mono_preloader.empty() ? nullptr : mono_preloader.c_str();
     mcfg.log = [](const char* l) { longan::log_line(l); };
     // Console managed games use the Tiramisu FNA backend (host
     // CoreWindow + host input), never SDL.
@@ -1964,8 +1978,12 @@ guest_run_result run_game(const std::string& name, const std::string& exe,
 
   trt_image* img = nullptr;
   checkpoint_phase(longan::launch_phase::native_mapping);
+  const std::string resolved_exe_path =
+      longan::trt_settings_mods_enabled()
+          ? longan::mod_mgr_resolve_guest_path(guest_exe, exe_path)
+          : exe_path;
   {
-    std::ifstream f(exe_path, std::ios::binary | std::ios::ate);
+    std::ifstream f(resolved_exe_path, std::ios::binary | std::ios::ate);
     if (!f) {
       r.map_rc = TRT_ERR_BAD_ARGS;
       snprintf(r.detail, sizeof(r.detail), "cannot open %s", exe_path.c_str());
@@ -1992,7 +2010,7 @@ guest_run_result run_game(const std::string& name, const std::string& exe,
       return r;
     }
 
-    snprintf(line, sizeof(line), "trt: launching %s (%zu bytes)", exe_path.c_str(),
+    snprintf(line, sizeof(line), "trt: launching %s (%zu bytes)", resolved_exe_path.c_str(),
              buf.size());
     longan::log_line(line);
     r.map_rc = trt_map_pe(&be, runtime_rs, buf.data(), buf.size(), &img);
@@ -2009,9 +2027,24 @@ guest_run_result run_game(const std::string& name, const std::string& exe,
     trt_unmap(&be, img);
     return r;
   }
-  trt_images_register_main_with_path(img, effective_exe.c_str(), exe_path.c_str());
+  trt_images_register_main_with_path(img, effective_exe.c_str(), resolved_exe_path.c_str());
   if (effective_exe != exe) {
     trt_images_register_alias(img, exe.c_str());
+  }
+  if (longan::trt_settings_mods_enabled()) {
+    const auto asi_plugins = longan::mod_mgr_collect_preload_dlls(
+        g_local_state, game_dir, name, img->is_pe32 != 0);
+    for (const auto& asi_path : asi_plugins) {
+      const size_t sl = asi_path.find_last_of("/\\");
+      const std::string bname =
+          (sl == std::string::npos) ? asi_path : asi_path.substr(sl + 1);
+      trt_image* asi_img = trt_load_pe(asi_path.c_str(), bname.c_str(), 1);
+      char alog[512];
+      snprintf(alog, sizeof(alog), "mods: preload %s ASI plugin '%s' -> %s",
+               img->is_pe32 ? "PE32" : "PE64", bname.c_str(),
+               asi_img ? "LOADED" : "FAILED");
+      longan::log_line(alog);
+    }
   }
   if (img->is_pe32) {
     // 32-bit PE: run through x86 interpreter instead of native call
@@ -2972,6 +3005,10 @@ struct tiramisu_host
         longan::ui_sfx_confirm();
         cycle_selected_input(hit.index);
         break;
+      case longan::ui_click_type::cycle_mods:
+        longan::ui_sfx_confirm();
+        cycle_selected_mods(hit.index);
+        break;
       case longan::ui_click_type::delete_game:
         handle_delete_game(hit.index);
         break;
@@ -3885,6 +3922,17 @@ struct tiramisu_host
             } else if (!want_del) {
               del_k_was = false;
             }
+            static bool mods_btn_was = false;
+            const bool want_mods =
+                (((b & XINPUT_GAMEPAD_BACK) && !(b & (XINPUT_GAMEPAD_START | XINPUT_GAMEPAD_X))) ||
+                 (!km_lock && launcher_key(0x4D /*VK_M*/)));
+            if (want_mods && !mods_btn_was) {
+              mods_btn_was = true;
+              longan::ui_sfx_confirm();
+              cycle_selected_mods(g_selected);
+            } else if (!want_mods) {
+              mods_btn_was = false;
+            }
             if (want_go && !a_btn) {
               a_btn = true;
               if (!g_games.empty()) {
@@ -4448,16 +4496,41 @@ struct tiramisu_host
 
         std::vector<longan::ui_game> uig;
         uig.reserve(g_games.size());
-        for (const auto& ge : g_games) {
+        static ULONGLONG s_mod_badge_ms = 0;
+        static std::string s_mod_badge_game;
+        static std::wstring s_mod_badge_val;
+        const ULONGLONG mod_now_ms = GetTickCount64();
+        for (size_t gi = 0; gi < g_games.size(); ++gi) {
+          const auto& ge = g_games[gi];
           std::wstring disp = u82ws(ge.exe);
           if (!ge.image.empty()) disp = L"[disc] " + disp;
           if (ge.exes.size() > 1) {
             disp = L"[" + std::to_wstring(ge.exe_idx + 1) + L"/" +
                    std::to_wstring(ge.exes.size()) + L"] " + disp;
           }
+          std::wstring m_badge;
+          if (static_cast<int>(gi) == g_selected) {
+            if (ge.name != s_mod_badge_game || (mod_now_ms - s_mod_badge_ms) > 650ull) {
+              longan::mod_game_state mst;
+              longan::mod_mgr_load_state(g_local_state, ge.dir, ge.name, &mst);
+              if (mst.mods.empty()) {
+                s_mod_badge_val = L"Mods: none";
+              } else if (_stricmp(mst.active_profile.c_str(), "vanilla") == 0 || !mst.mods_enabled) {
+                s_mod_badge_val = L"Mods: vanilla";
+              } else {
+                s_mod_badge_val = L"Mods: " + std::to_wstring(mst.enabled_count()) +
+                                  L"/" + std::to_wstring(mst.mods.size()) +
+                                  L" (" + u82ws(mst.active_profile) + L")";
+              }
+              s_mod_badge_game = ge.name;
+              s_mod_badge_ms = mod_now_ms;
+            }
+            m_badge = s_mod_badge_val;
+          }
           uig.push_back({u82ws(ge.name), disp, u82ws(ge.input_mode),
                          infer_engine_label(ge), ge.name,
-                         ge.is_external, ge.win32_readable, u82ws(ge.source_label)});
+                         ge.is_external, ge.win32_readable, u82ws(ge.source_label),
+                         m_badge});
         }
         longan::ui_set_games(uig, g_selected);
         std::vector<std::wstring> lines;

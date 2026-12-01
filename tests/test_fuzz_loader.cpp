@@ -269,9 +269,14 @@ int main(int argc, char** argv) {
     printf("  PASS PE32 structural cases (no PE32 seed built — skipped)\n");
   }
 
-  // ---- random mutation storm: 4000 mutations across seeds ----
+  // ---- random mutation storm: 4000 mutations across seeds (overridable under sanitizers) ----
+  u32 max_iters = 4000;
+  if (const char* ei = getenv("TRT_FUZZ_ITERS")) {
+    const int parsed = atoi(ei);
+    if (parsed > 0) max_iters = static_cast<u32>(parsed);
+  }
   u32 survived = 0, rejected = 0, accepted = 0;
-  for (u32 iter = 0; iter < 4000; ++iter) {
+  for (u32 iter = 0; iter < max_iters; ++iter) {
     std::vector<u8> m = seeds[rnd() % seeds.size()];
     const u32 n_mut = 1 + rnd() % 8;
     for (u32 k = 0; k < n_mut && !m.empty(); ++k) {
@@ -289,7 +294,7 @@ int main(int argc, char** argv) {
     ++survived;
   }
   (void)rejected; (void)accepted;
-  CHECK(survived == 4000, "4000 random mutations: host survived all");
+  CHECK(survived == max_iters, "random mutations: host survived all");
 
   if (held_pe32) trt_unmap(&be_hold, held_pe32);
 

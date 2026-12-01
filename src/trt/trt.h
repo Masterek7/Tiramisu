@@ -332,6 +332,7 @@ const char* trt_vfs_get_mod_profile(void);
 int trt_vfs_mod_overlay_count(void);
 int trt_vfs_get_mod_overlay(int index, char* prefix_out, size_t prefix_cap,
                             char* host_out, size_t host_cap, int* is_redirect_out);
+int trt_vfs_set_mod_overlay_enabled(int index, int enabled);
 int trt_vfs_is_mod_tombstoned(const char* z_rel);
 void trt_bridge_set_exe_path(const char* zpath);
 void trt_bridge_set_cmd_args(const char* args);

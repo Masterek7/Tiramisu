@@ -153,7 +153,7 @@ struct vfs_overlay {
   int is_redirect;
   int enabled;
 };
-constexpr int MAX_MOD_OVERLAYS = 16;
+constexpr int MAX_MOD_OVERLAYS = 64;
 vfs_overlay g_mod_overlays[MAX_MOD_OVERLAYS];
 int g_mod_overlay_count = 0;
 char g_mod_profile[128] = "";
@@ -612,29 +612,34 @@ static void join_norm(char* out, size_t cap, const char* base, const char* sub,
     if (*q == '\\') *q = '/';
 }
 
+static bool is_mod_layer_tombstoned_locked(const vfs_overlay& ov, const char* rel_lower) {
+  if (!ov.enabled || ov.is_redirect || !rel_lower || !rel_lower[0]) return false;
+  char test_path[1024];
+  snprintf(test_path, sizeof(test_path), "%s/%s.shim-removed",
+           ov.host_target, rel_lower);
+  for (char* q = test_path; *q; ++q) if (*q == '\\') *q = '/';
+  int is_dir = 0;
+  if (trt_vfs_stat(test_path, &is_dir, nullptr) == 0) return true;
+
+  char anc[1024];
+  snprintf(anc, sizeof(anc), "%s", rel_lower);
+  for (;;) {
+    char* slash = strrchr(anc, '/');
+    if (!slash) break;
+    *slash = 0;
+    if (!anc[0]) break;
+    snprintf(test_path, sizeof(test_path), "%s/%s.shim-removed",
+             ov.host_target, anc);
+    for (char* q = test_path; *q; ++q) if (*q == '\\') *q = '/';
+    if (trt_vfs_stat(test_path, &is_dir, nullptr) == 0) return true;
+  }
+  return false;
+}
+
 static bool is_mod_tombstoned_locked(const char* rel_lower) {
   if (!rel_lower || !rel_lower[0]) return false;
-  for (int i = 0; i < g_mod_overlay_count; ++i) {
-    if (!g_mod_overlays[i].enabled || g_mod_overlays[i].is_redirect) continue;
-    char test_path[1024];
-    snprintf(test_path, sizeof(test_path), "%s/%s.shim-removed",
-             g_mod_overlays[i].host_target, rel_lower);
-    for (char* q = test_path; *q; ++q) if (*q == '\\') *q = '/';
-    int is_dir = 0;
-    if (trt_vfs_stat(test_path, &is_dir, nullptr) == 0) return true;
-
-    char anc[1024];
-    snprintf(anc, sizeof(anc), "%s", rel_lower);
-    for (;;) {
-      char* slash = strrchr(anc, '/');
-      if (!slash) break;
-      *slash = 0;
-      if (!anc[0]) break;
-      snprintf(test_path, sizeof(test_path), "%s/%s.shim-removed",
-               g_mod_overlays[i].host_target, anc);
-      for (char* q = test_path; *q; ++q) if (*q == '\\') *q = '/';
-      if (trt_vfs_stat(test_path, &is_dir, nullptr) == 0) return true;
-    }
+  for (int i = g_mod_overlay_count - 1; i >= 0; --i) {
+    if (is_mod_layer_tombstoned_locked(g_mod_overlays[i], rel_lower)) return true;
   }
   return false;
 }
@@ -931,8 +936,33 @@ int trt_vfs_resolve_utf16_rw(const u16* guest_path, int for_write, char* out,
   }
 
   // A mounted disc image answers every path itself: materialize (extract once)
-  // and hand the host cache path to the caller. Writes are refused upstream.
+  // and hand the host cache path to the caller, AFTER checking loose-file mod
+  // overlays for that drive so disc-image games can also be modded.
   if (image_find_locked(drv) != nullptr) {
+    if (!for_write) {
+      char rel_lower[1024];
+      to_lower_rel(rest, rel_lower, sizeof(rel_lower));
+      for (int i = g_mod_overlay_count - 1; i >= 0; --i) {
+        if (!g_mod_overlays[i].enabled || g_mod_overlays[i].is_redirect) continue;
+        if (strcmp(g_mod_overlays[i].guest_prefix, drv) != 0) continue;
+        if (is_mod_layer_tombstoned_locked(g_mod_overlays[i], rel_lower)) {
+          const vfs_mount* cm = find_mount("c:");
+          if (cm) join_norm(out, out_cap, cm->target, "/_d_write", rest);
+          else join_norm(out, out_cap, g_mod_overlays[i].host_target, "", "__tombstoned__");
+          vfs_unlock();
+          return 0;
+        }
+        char mod_cand[1024];
+        join_norm(mod_cand, sizeof(mod_cand), g_mod_overlays[i].host_target, "", rest);
+        int mod_dir = 0;
+        if (trt_vfs_stat(mod_cand, &mod_dir, nullptr) == 0) {
+          vfs_unlock();
+          snprintf(out, out_cap, "%s", mod_cand);
+          trt_vfs_resolve_case_insensitive(out, out_cap);
+          return 0;
+        }
+      }
+    }
     vfs_unlock();
     int is_dir = 0;
     return trt_vfs_image_materialize(guest_path, out, out_cap, &is_dir);
@@ -987,18 +1017,44 @@ int trt_vfs_resolve_utf16_rw(const u16* guest_path, int for_write, char* out,
         return 0;
       }
 
-      // Check tombstone (.shim-removed)
-      const bool tombstoned = is_mod_tombstoned_locked(rel_lower);
       int ov_dir = 0;
       const bool ov_exists = (trt_vfs_stat(ov, &ov_dir, nullptr) == 0);
-      const bool whited_out = (strcmp(drv, "z:") == 0) ? is_rel_whited_out_locked(rel_lower, ov_exists) : false;
+      const bool whited_out = (strcmp(drv, "z:") == 0) &&
+                              is_rel_whited_out_locked(rel_lower, ov_exists);
 
-      if (tombstoned && !ov_exists) {
+      // Runtime writes to Z:/_z_write that aren't whited out beat read-only mods and base.
+      if (!whited_out && ov_exists && !ov_dir) {
         vfs_unlock();
         snprintf(out, out_cap, "%s", ov);
         return 0;
       }
-      if (whited_out) {
+
+      // Walk loose-file mod overlays top-down (highest priority wins).
+      // A higher-priority mod's .shim-removed masks lower mods and base; a
+      // higher-priority mod's real file overrides any lower tombstone/file.
+      bool blocked_by_tombstone = false;
+      for (int i = g_mod_overlay_count - 1; i >= 0; --i) {
+        if (!g_mod_overlays[i].enabled || g_mod_overlays[i].is_redirect) continue;
+        if (strcmp(g_mod_overlays[i].guest_prefix, "z:") != 0 &&
+            strcmp(g_mod_overlays[i].guest_prefix, drv) != 0)
+          continue;
+        if (is_mod_layer_tombstoned_locked(g_mod_overlays[i], rel_lower)) {
+          blocked_by_tombstone = true;
+          break;
+        }
+        char mod_cand[1024];
+        join_norm(mod_cand, sizeof(mod_cand), g_mod_overlays[i].host_target, "", rest);
+        int mod_dir = 0;
+        if (trt_vfs_stat(mod_cand, &mod_dir, nullptr) == 0) {
+          if (whited_out) break;
+          vfs_unlock();
+          snprintf(out, out_cap, "%s", mod_cand);
+          trt_vfs_resolve_case_insensitive(out, out_cap);
+          return 0;
+        }
+      }
+
+      if (whited_out || (blocked_by_tombstone && !ov_exists)) {
         // Point at absent ov path (or cleaned ov) so stat/open returns ENOENT
         vfs_unlock();
         snprintf(out, out_cap, "%s", ov);
@@ -1009,23 +1065,6 @@ int trt_vfs_resolve_utf16_rw(const u16* guest_path, int for_write, char* out,
         if (!ov_dir || (*rest != '\0' && trt_vfs_stat(base_path, nullptr, nullptr) != 0)) {
           vfs_unlock();
           snprintf(out, out_cap, "%s", ov);
-          return 0;
-        }
-      }
-
-      // Check loose-file mod overlays (newest mount wins)
-      for (int i = g_mod_overlay_count - 1; i >= 0; --i) {
-        if (!g_mod_overlays[i].enabled || g_mod_overlays[i].is_redirect) continue;
-        if (strcmp(g_mod_overlays[i].guest_prefix, "z:") != 0 &&
-            strcmp(g_mod_overlays[i].guest_prefix, drv) != 0)
-          continue;
-        char mod_cand[1024];
-        join_norm(mod_cand, sizeof(mod_cand), g_mod_overlays[i].host_target, "", rest);
-        int mod_dir = 0;
-        if (trt_vfs_stat(mod_cand, &mod_dir, nullptr) == 0) {
-          vfs_unlock();
-          snprintf(out, out_cap, "%s", mod_cand);
-          trt_vfs_resolve_case_insensitive(out, out_cap);
           return 0;
         }
       }
@@ -1495,11 +1534,21 @@ int trt_vfs_mount_mod_overlay(const char* guest_prefix, const char* host_overlay
     norm_prefix[--pi] = 0;
   norm_prefix[pi] = 0;
 
+  char norm_host[512] = {};
+  snprintf(norm_host, sizeof(norm_host), "%s", host_overlay_dir);
+  for (char* q = norm_host; *q; ++q) if (*q == '\\') *q = '/';
+  size_t hlen = strlen(norm_host);
+  while (hlen > 1 && norm_host[hlen - 1] == '/')
+    norm_host[--hlen] = 0;
+
   vfs_lock();
   int slot = -1;
   for (int i = 0; i < g_mod_overlay_count; ++i) {
+    // Only deduplicate when prefix, redirect-flag, AND host_target match;
+    // distinct mod directories on the same prefix stack in priority order.
     if (strcmp(g_mod_overlays[i].guest_prefix, norm_prefix) == 0 &&
-        g_mod_overlays[i].is_redirect == is_redirect) {
+        g_mod_overlays[i].is_redirect == is_redirect &&
+        strcmp(g_mod_overlays[i].host_target, norm_host) == 0) {
       slot = i;
       break;
     }
@@ -1514,11 +1563,7 @@ int trt_vfs_mount_mod_overlay(const char* guest_prefix, const char* host_overlay
   vfs_overlay& ov = g_mod_overlays[slot];
   memset(&ov, 0, sizeof(ov));
   snprintf(ov.guest_prefix, sizeof(ov.guest_prefix), "%s", norm_prefix);
-  snprintf(ov.host_target, sizeof(ov.host_target), "%s", host_overlay_dir);
-  for (char* q = ov.host_target; *q; ++q) if (*q == '\\') *q = '/';
-  size_t hlen = strlen(ov.host_target);
-  while (hlen > 1 && ov.host_target[hlen - 1] == '/')
-    ov.host_target[--hlen] = 0;
+  snprintf(ov.host_target, sizeof(ov.host_target), "%s", norm_host);
   ov.is_redirect = is_redirect;
   ov.enabled = 1;
   vfs_unlock();
@@ -1577,7 +1622,7 @@ int trt_vfs_mod_overlay_count(void) {
 int trt_vfs_get_mod_overlay(int index, char* prefix_out, size_t prefix_cap,
                             char* host_out, size_t host_cap, int* is_redirect_out) {
   vfs_lock();
-  if (index < 0 || index >= g_mod_overlay_count) {
+  if (index < 0 || index >= g_mod_overlay_count || !g_mod_overlays[index].enabled) {
     vfs_unlock();
     return -1;
   }
@@ -1587,6 +1632,17 @@ int trt_vfs_get_mod_overlay(int index, char* prefix_out, size_t prefix_cap,
     snprintf(host_out, host_cap, "%s", g_mod_overlays[index].host_target);
   if (is_redirect_out)
     *is_redirect_out = g_mod_overlays[index].is_redirect;
+  vfs_unlock();
+  return 0;
+}
+
+int trt_vfs_set_mod_overlay_enabled(int index, int enabled) {
+  vfs_lock();
+  if (index < 0 || index >= g_mod_overlay_count) {
+    vfs_unlock();
+    return -1;
+  }
+  g_mod_overlays[index].enabled = enabled ? 1 : 0;
   vfs_unlock();
   return 0;
 }

@@ -19,6 +19,7 @@ struct ui_game {
   bool is_external = false;
   bool win32_readable = true;
   std::wstring source_badge; // e.g. L"USB E: · NTFS" or L"Internal SSD"
+  std::wstring mod_badge;    // e.g. L"Mods: 2 active (default)" or L"Mods: vanilla"
 };
 
 struct ui_usb_item {
@@ -179,7 +180,8 @@ enum class ui_click_type {
   pick_usb_folder,
   rescan_usb,
   select_usb_item,
-  install_usb_item
+  install_usb_item,
+  cycle_mods
 };
 struct ui_click {
   ui_click_type type;

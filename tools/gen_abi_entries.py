@@ -220,6 +220,7 @@ OLD_SPEC_FALLBACK: dict[str, list[str]] = {
     "xinput1_2": ["xinput1_3"],
     "xinput1_3": ["xinput1_3"],
     "xinput1_4": ["xinput1_3"],
+    "xinput9_1_0": ["xinput1_3"],
     "xinputuap": ["xinput1_3"],
 }
 
@@ -321,6 +322,74 @@ PINNED: dict[str, tuple[str, int, int, str]] = {
         "stdcall", 2, 0,
         "learn.microsoft.com/windows/win32/api/evntprov/"
         "nf-evntprov-eventactivityidcontrol"),
+    "CryptUIDlgViewSignerInfoW": (
+        "stdcall", 1, 0,
+        "wine cryptui.spec: CryptUIDlgViewSignerInfoA(ptr) / cryptuiapi.h"),
+    "CryptUIWizFreeDigitalSignContext": (
+        "stdcall", 1, 0,
+        "xwin SDK cryptuiapi.h:559 (PCCRYPTUI_WIZ_DIGITAL_SIGN_CONTEXT)"),
+    "DhcpDeRegisterParamChange": (
+        "stdcall", 3, 0,
+        "xwin SDK DhcpCSdk.h:276 (Flags, Reserved, Event)"),
+    "DhcpRegisterParamChange": (
+        "stdcall", 7, 16,
+        "xwin SDK DhcpCSdk.h:264 (Flags, Reserved, AdapterName, ClassId, DHCPCAPI_PARAMS_ARRAY[2 slots], Handle)"),
+    "DhcpUndoRequestParams": (
+        "stdcall", 4, 0,
+        "xwin SDK DhcpCSdk.h:254 (Flags, Reserved, AdapterName, RequestIdStr)"),
+    "XMVerifyCPUSupport": (
+        "stdcall", 0, 0,
+        "xwin SDK DirectXMath.h / bridge_sys_extras.cpp:2336 (void)"),
+    "AVISendMessage": (
+        "stdcall", 4, 0,
+        "src/trt/bridge_mmedia.cpp:237 (void*, u32, u32, u32)"),
+    "NCryptDeriveKey": (
+        "stdcall", 7, 0,
+        "xwin SDK ncrypt.h:1584 (hSharedSecret, pwszKDF, pParameterList, pbDerivedKey, cbDerivedKey, pcbResult, dwFlags)"),
+    "NCryptEnumStorageProviders": (
+        "stdcall", 3, 0,
+        "xwin SDK ncrypt.h:803 (pdwProviderCount, ppProviderList, dwFlags)"),
+    "NCryptKeyDerivation": (
+        "stdcall", 6, 0,
+        "xwin SDK ncrypt.h:1600 (hKey, pParameterList, pbDerivedKey, cbDerivedKey, pcbResult, dwFlags)"),
+    "NCryptSecretAgreement": (
+        "stdcall", 4, 0,
+        "xwin SDK ncrypt.h:1573 (hPrivKey, hPubKey, phAgreedSecret, dwFlags)"),
+    "PowerCloseRequest": (
+        "stdcall", 1, 0,
+        "src/trt/bridge_sys_extras.cpp:118 (void* handle)"),
+    "SHGetKnownFolderPath": (
+        "stdcall", 4, 0,
+        "xwin SDK ShlObj_core.h:1046 (rfid, dwFlags, hToken, ppszPath)"),
+    "XAudio2CreateWithVersionInfo": (
+        "stdcall", 4, 0,
+        "xwin SDK xaudio2.h:1270 (ppXAudio2, Flags, XAudio2Processor, ntddiVersion)"),
+    "XInputGetStateEx": (
+        "stdcall", 2, 0,
+        "wine xinput1_3.spec ordinal 100 (dwUserIndex, pState)"),
+}
+
+# Module-scoped ordinal pins (ordinals are per-DLL, never global).
+PINNED_MOD: dict[tuple[str, str], tuple[str, int, int, str]] = {
+    ("comctl32", "#380"): (
+        "stdcall", 1, 0,
+        "src/trt/bridge_comctl.cpp:170 (#380 -> trt_InitCommonControlsEx(const void*))"),
+    **{
+        (m, "#100"): ("stdcall", 2, 0, "src/trt/bridge_xinput.cpp:218 (XInputGetStateEx)")
+        for m in ("xinput1_1", "xinput1_2", "xinput1_3", "xinput1_4", "xinput9_1_0", "xinputuap")
+    },
+    **{
+        (m, "#101"): ("stdcall", 3, 0, "src/trt/bridge_xinput.cpp:219 (XInputWaitForGuideButton)")
+        for m in ("xinput1_1", "xinput1_2", "xinput1_3", "xinput1_4", "xinput9_1_0", "xinputuap")
+    },
+    **{
+        (m, "#102"): ("stdcall", 1, 0, "src/trt/bridge_xinput.cpp:220 (XInputCancelGuideButtonWait)")
+        for m in ("xinput1_1", "xinput1_2", "xinput1_3", "xinput1_4", "xinput9_1_0", "xinputuap")
+    },
+    **{
+        (m, "#103"): ("stdcall", 1, 0, "src/trt/bridge_xinput.cpp:221 (XInputPowerOffController)")
+        for m in ("xinput1_1", "xinput1_2", "xinput1_3", "xinput1_4", "xinput9_1_0", "xinputuap")
+    },
 }
 
 # A parameter of one of these types occupies two 32-bit stack slots (or, for
@@ -741,6 +810,8 @@ def bridge_signatures() -> dict[str, tuple[str, int]]:
             out.setdefault(name, hit)
             if name.startswith("trt_"):
                 out.setdefault(name[4:], hit)
+            elif name.startswith("cri_"):
+                out.setdefault(name[4:], hit)
     return out
 
 
@@ -878,6 +949,9 @@ def main() -> int:
                 hit, source = gl.get(sym), "registry"
             if not hit and mod == "vulkan-1":
                 hit, source = vk.get(sym), "registry"
+            if not hit and (mod, sym) in PINNED_MOD:
+                conv, slots, mask, _ = PINNED_MOD[(mod, sym)]
+                hit, source = (conv, slots, mask), "pinned"
             if not hit and sym in PINNED:
                 conv, slots, mask, _ = PINNED[sym]
                 hit, source = (conv, slots, mask), "pinned"

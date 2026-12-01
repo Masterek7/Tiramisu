@@ -238,8 +238,14 @@ clang++ -std=c++20 -O2 -Wall -no-pie tests/test_formatmessage_alloc.cpp "$out/li
 clang++ -std=c++20 -O2 -Wall -no-pie \
   tests/test_modulepath_mount.cpp "$out/libtrt.a" -lpthread -o "$out/test_modulepath_mount"
 "$out/test_modulepath_mount"
+"$CLANG" -O2 -Wall -fno-pie -c src/host/vendor/miniz.c -o "$out/wx_miniz.o"
+"$CLANG" -O2 -Wall -fno-pie -c src/host/vendor/miniz_tdef.c -o "$out/wx_miniz_tdef.o"
+"$CLANG" -O2 -Wall -fno-pie -c src/host/vendor/miniz_tinfl.c -o "$out/wx_miniz_tinfl.o"
+"$CLANG" -O2 -Wall -fno-pie -c src/host/vendor/miniz_zip.c -o "$out/wx_miniz_zip.o"
 clang++ -std=c++20 -O2 -Wall -no-pie \
-  tests/test_mod_overlay.cpp "$out/libtrt.a" -lpthread -o "$out/test_mod_overlay"
+  tests/test_mod_overlay.cpp src/host/mod_manager.cpp src/host/mod_manager_vfs.cpp \
+  "$out/wx_miniz.o" "$out/wx_miniz_tdef.o" "$out/wx_miniz_tinfl.o" "$out/wx_miniz_zip.o" \
+  "$out/libtrt.a" -lpthread -o "$out/test_mod_overlay"
 "$out/test_mod_overlay"
 bash tests/test_cycle_loader.sh
 
@@ -838,7 +844,7 @@ clang++ -std=c++20 -O2 -Wall -no-pie \
 "$CLANG" -O2 -Wall -fno-pie -c src/host/vendor/miniz_tinfl.c -o "$out/wx_miniz_tinfl.o"
 "$CLANG" -O2 -Wall -fno-pie -c src/host/vendor/miniz_zip.c -o "$out/wx_miniz_zip.o"
 clang++ -std=c++20 -O2 -Wall -no-pie \
-  tests/test_webxfer.cpp src/host/webxfer.cpp src/host/settings.cpp \
+  tests/test_webxfer.cpp src/host/webxfer.cpp src/host/settings.cpp src/host/mod_manager.cpp \
   "$out/wx_miniz.o" "$out/wx_miniz_tdef.o" "$out/wx_miniz_tinfl.o" "$out/wx_miniz_zip.o" \
   -lpthread -o "$out/test_webxfer"
 "$out/test_webxfer"
