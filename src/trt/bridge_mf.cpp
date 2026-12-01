@@ -28,6 +28,7 @@ constexpr i32 E_NOTIMPL_ = (i32)0x80004001u;
 constexpr i32 MF_E_ATTRIBUTENOTFOUND_ = (i32)0xC00D36E6u;
 constexpr i32 MF_E_INVALIDINDEX_ = (i32)0xC00D36E7u;
 constexpr i32 MF_E_NO_MORE_TYPES_ = (i32)0xC00D36B9u;
+constexpr i32 MF_E_INVALIDMEDIATYPE_ = (i32)0xC00D36B4u;
 
 // Well-known MF GUIDs
 // MF_MT_MAJOR_TYPE: {48eba18e-f8c9-4687-bf11-0a74c9f96a8f}
@@ -1050,11 +1051,72 @@ i32 TRT_GUEST_ABI mf_MFCreateSourceReaderFromMediaSource(void* ms, void* attrs,
   (void)ms; (void)attrs;
   return mf_MFCreateSourceReaderFromURL(nullptr, attrs, out);
 }
+// MAKEFOURCC: an uncompressed video format is named as a FOURCC, and the
+// D3D9 numeric formats are the small integers. Same encoding mfapi.h uses.
+constexpr u32 mf_fourcc(char a, char b, char c, char d) {
+  return (u32)(unsigned char)a | ((u32)(unsigned char)b << 8) |
+         ((u32)(unsigned char)c << 16) | ((u32)(unsigned char)d << 24);
+}
+
+// One uncompressed-format row: `stride = (width * bytes_per_pixel + align)
+// & ~align`, the same rule mfplat applies (packed YUV: no padding; RGB and
+// the IMC 4:2:2 formats: pad the row to a DWORD). `bottom_up` is the MF
+// default orientation for packed RGB, which makes the reported stride
+// negative — MF_MT_DEFAULT_STRIDE's documented sign convention.
+struct mf_stride_rule {
+  u32 fourcc;
+  u32 bits_per_pixel;
+  u32 align_mask;
+  bool bottom_up;
+};
+constexpr mf_stride_rule k_mf_stride_rules[] = {
+    {20, 24, 3, true},   // D3DFMT_R8G8B8        (MFVideoFormat_RGB24)
+    {21, 32, 3, true},   // D3DFMT_A8R8G8B8      (MFVideoFormat_ARGB32)
+    {22, 32, 3, true},   // D3DFMT_X8R8G8B8      (MFVideoFormat_RGB32)
+    {23, 16, 3, true},   // D3DFMT_R5G6B5        (MFVideoFormat_RGB565)
+    {24, 16, 3, true},   // D3DFMT_X1R5G5B5      (MFVideoFormat_RGB555)
+    {31, 32, 3, true},   // D3DFMT_A2B10G10R10
+    {32, 32, 3, true},   // D3DFMT_A8B8G8R8      (MFVideoFormat_ABGR32)
+    {35, 32, 3, true},   // D3DFMT_A2R10G10B10
+    {41, 8, 3, true},    // D3DFMT_P8            (MFVideoFormat_RGB8)
+    {50, 8, 3, true},    // D3DFMT_L8
+    {81, 16, 3, false},  // D3DFMT_L16
+    {113, 64, 3, true},  // D3DFMT_A16B16G16R16F
+    {mf_fourcc('A', 'Y', 'U', 'V'), 32, 3, false},
+    {mf_fourcc('U', 'Y', 'V', 'Y'), 16, 0, false},
+    {mf_fourcc('Y', 'U', 'Y', '2'), 16, 0, false},
+    {mf_fourcc('Y', 'V', 'Y', 'U'), 16, 0, false},
+    {mf_fourcc('I', 'M', 'C', '1'), 16, 3, false},
+    {mf_fourcc('I', 'M', 'C', '3'), 16, 3, false},
+    {mf_fourcc('I', 'M', 'C', '2'), 12, 0, false},
+    {mf_fourcc('I', 'M', 'C', '4'), 12, 0, false},
+    {mf_fourcc('I', '4', '2', '0'), 12, 0, false},
+    {mf_fourcc('I', 'Y', 'U', 'V'), 12, 0, false},
+    {mf_fourcc('N', 'V', '1', '1'), 12, 0, false},
+    {mf_fourcc('N', 'V', '1', '2'), 12, 0, false},
+    {mf_fourcc('Y', 'V', '1', '2'), 12, 0, false},
+};
+
+// The minimum surface stride. `w * 4` for every format (the old behaviour)
+// handed RGB24 a stride three quarters too wide and NV12 one four times too
+// wide, and never reported the negative stride packed RGB actually uses.
 i32 TRT_GUEST_ABI mf_MFGetStrideForBitmapInfoHeader(u32 fmt, u32 w, i32* stride) {
-  (void)fmt;
   if (!stride) return E_POINTER_;
-  *stride = (i32)(w * 4u);
-  return S_OK_;
+  if (fmt == mf_fourcc('P', '0', '1', '0')) {  // 10-bit 4:2:0, two bytes a luma sample
+    *stride = (i32)(w * 2u);
+    return S_OK_;
+  }
+  for (const mf_stride_rule& r : k_mf_stride_rules) {
+    if (r.fourcc != fmt) continue;
+    const i32 row = (i32)((w * (r.bits_per_pixel / 8u) + r.align_mask) &
+                          ~r.align_mask);
+    *stride = r.bottom_up ? -row : row;
+    return S_OK_;
+  }
+  // A compressed subtype (H264, MJPG, ...) or a format with no plane stride:
+  // named, not a canned number.
+  *stride = 0;
+  return MF_E_INVALIDMEDIATYPE_;
 }
 i32 TRT_GUEST_ABI mf_DXVA2CreateDirect3DDeviceManager9(u32* reset_tok, void** out) {
   return mf_MFCreateDXGIDeviceManager(reset_tok, out);

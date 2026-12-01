@@ -125,6 +125,32 @@ void test_mfplat() {
   CHECK(p_startup && p_shutdown && p_mt && p_buf && p_smp,
         "mfplat resolves MFStartup/MFShutdown and the three object creators");
 
+  // ---- MFGetStrideForBitmapInfoHeader: real per-format strides -----------
+  // RGB rows pad to a DWORD and are bottom-up (negative stride); planar YUV
+  // reports the unrounded Y-plane width. `w * 4` for everything was wrong for
+  // every one of these except ARGB32.
+  using stride_fn = i32(TRT_GUEST_ABI*)(u32, u32, i32*);
+  auto p_stride = (stride_fn)resolve("mfplat.dll", "MFGetStrideForBitmapInfoHeader");
+  CHECK(p_stride != nullptr, "mfplat resolves MFGetStrideForBitmapInfoHeader");
+  if (p_stride) {
+    i32 s = 0;
+    CHECK(p_stride(22 /*D3DFMT_X8R8G8B8*/, 640, &s) == 0 && s == -2560,
+          "RGB32 640 -> -2560 (DWORD-padded, bottom-up)");
+    CHECK(p_stride(20 /*D3DFMT_R8G8B8*/, 641, &s) == 0 && s == -1924,
+          "RGB24 641 -> -1924 (24 bpp row padded to 4 bytes)");
+    CHECK(p_stride(23 /*D3DFMT_R5G6B5*/, 640, &s) == 0 && s == -1280,
+          "RGB565 640 -> -1280");
+    CHECK(p_stride(0x32595559u /*YUY2*/, 640, &s) == 0 && s == 1280,
+          "YUY2 640 -> +1280 (two bytes a pixel, no padding)");
+    CHECK(p_stride(0x3231564eu /*NV12*/, 640, &s) == 0 && s == 640,
+          "NV12 640 -> +640 (Y-plane stride)");
+    CHECK(p_stride(0x3231564eu /*NV12*/, 642, &s) == 0 && s == 642,
+          "NV12 642 -> +642 (planar stride is not padded)");
+    CHECK(p_stride(0x34363248u /*'H264'*/, 640, &s) != 0 && s == 0,
+          "a compressed subtype is refused, not answered with a number");
+    CHECK(p_stride(22, 640, nullptr) != 0, "a null stride pointer is a named error");
+  }
+
   // MFStartup is refcounted: two startups need two shutdowns, and the second
   // shutdown is the one that leaves the platform closed. Both answer S_OK.
   CHECK(p_startup && p_startup(0x00020070u, 0) == 0,
@@ -176,6 +202,47 @@ void test_mfplat() {
           "IMFMediaType::DeleteItem really removes one");
     CHECK(slot<release_fn>(mt, k_release)(mt) == 0,
           "IMFMediaType::Release drops the last reference");
+  }
+
+  // ---- MFCreateAttributes / MFCreateAsyncResult: real objects, not shells --
+  // Both back real API surface a title drives directly: an attribute store and
+  // the async-result an IMFAsyncCallback is invoked with.
+  using attrs_fn = i32(TRT_GUEST_ABI*)(void**, u32);
+  using ar_fn = i32(TRT_GUEST_ABI*)(void*, void*, void*, void**);
+  auto p_attrs = (attrs_fn)resolve("mfplat.dll", "MFCreateAttributes");
+  auto p_ar = (ar_fn)resolve("mfplat.dll", "MFCreateAsyncResult");
+  void* attrs = nullptr;
+  CHECK(p_attrs && p_attrs(&attrs, 4) == 0 && attrs != nullptr,
+        "MFCreateAttributes -> live attribute store");
+  if (attrs) {
+    u32 count = 0;
+    u64 back = 0;
+    CHECK(slot<set_u64_fn>(attrs, k_set_u64)(attrs, k_frame_size_guid, 0x123456789ull) == 0 &&
+              slot<get_u64_fn>(attrs, k_get_u64)(attrs, k_frame_size_guid, &back) == 0 &&
+              back == 0x123456789ull,
+          "IMFAttributes on a raw store round-trips a UINT64");
+    CHECK(slot<get_count_fn>(attrs, k_get_count)(attrs, &count) == 0 && count == 1,
+          "IMFAttributes counts the item that was set");
+    void* ar = nullptr;
+    CHECK(p_ar && p_ar(attrs, nullptr, nullptr, &ar) == 0 && ar != nullptr,
+          "MFCreateAsyncResult -> live IMFAsyncResult");
+    if (ar) {
+      using get_obj_fn = i32(TRT_GUEST_ABI*)(void*, void**);
+      using set_status_fn = i32(TRT_GUEST_ABI*)(void*, i32);
+      void* obj = nullptr;
+      CHECK(slot<get_obj_fn>(ar, 6)(ar, &obj) == 0 && obj == attrs,
+            "IMFAsyncResult::GetObject returns the object it was created with");
+      // GetObject hands out an owned reference; drop it so the store's final
+      // Release below is the last one.
+      if (obj) slot<release_fn>(obj, k_release)(obj);
+      CHECK(slot<plain_fn>(ar, 4)(ar) == 0 && slot<set_status_fn>(ar, 5)(ar, 1) == 0 &&
+                slot<plain_fn>(ar, 4)(ar) == 1,
+            "IMFAsyncResult::GetStatus/SetStatus round-trip");
+      CHECK(slot<release_fn>(ar, k_release)(ar) == 0,
+            "IMFAsyncResult::Release drops the last reference");
+    }
+    CHECK(slot<release_fn>(attrs, k_release)(attrs) == 0,
+          "IMFAttributes::Release drops the last reference");
   }
 
   // ---- IMFMediaBuffer: real storage, real length --------------------------
@@ -472,6 +539,9 @@ void test_classification() {
       {"mfplat.dll", "MFCreateMediaType"},
       {"mfplat.dll", "MFCreateMemoryBuffer"},
       {"mfplat.dll", "MFCreateSample"},
+      {"mfplat.dll", "MFGetStrideForBitmapInfoHeader"},
+      {"mfplat.dll", "MFCreateAttributes"},
+      {"mfplat.dll", "MFCreateAsyncResult"},
       {"steam_api64.dll", "SteamAPI_Init"},
       {"steam_api64.dll", "SteamAPI_Shutdown"},
       {"steam_api64.dll", "SteamAPI_RunCallbacks"},

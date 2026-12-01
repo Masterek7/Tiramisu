@@ -89,6 +89,20 @@ void* TRT_GUEST_ABI miles_AIL_open_stream(void* dig, const char* filename, int s
 int TRT_GUEST_ABI miles_AIL_sample_status(void* sam);
 int TRT_GUEST_ABI miles_AIL_load_sample_buffer(void* sam, unsigned index, const void* data, unsigned len);
 int TRT_GUEST_ABI miles_AIL_start_sample(void* sam);
+int TRT_GUEST_ABI miles_AIL_init_sample(void* sam, int format);
+int TRT_GUEST_ABI miles_AIL_end_sample(void* sam);
+int TRT_GUEST_ABI miles_AIL_set_sample_buffer_count(void* sam, int count);
+int TRT_GUEST_ABI miles_AIL_sample_buffer_available(void* sam);
+int TRT_GUEST_ABI miles_AIL_sample_buffer_info(void* sam, void* pos, void* len,
+                                               void* max_len, void* pool_len,
+                                               void* buffer);
+unsigned TRT_GUEST_ABI miles_AIL_sample_user_data(void* sam, int idx);
+int TRT_GUEST_ABI miles_AIL_set_sample_user_data(void* sam, int idx, unsigned val);
+int TRT_GUEST_ABI miles_AIL_set_sample_channel_levels(void* sam, float l1,
+                                                       float l2, float l3, float l4);
+int TRT_GUEST_ABI miles_AIL_set_sample_playback_rate(void* sam, int rate);
+int TRT_GUEST_ABI miles_AIL_minimum_sample_buffer_size(void* dig, int rate, int format);
+int TRT_GUEST_ABI miles_AIL_register_EOB_callback(void* sam, void* cb);
 
 int TRT_GUEST_ABI cri_CriAtom_Initialize(const void* config);
 int TRT_GUEST_ABI cri_CriAtom_Finalize(void);
@@ -308,6 +322,57 @@ int main() {
           "Miles AIL_load_sample_buffer + AIL_start_sample submits PCM and marks SMP_DONE");
     trt_audio_set_voice_hook(nullptr, nullptr);
   }
+  // ---- sample-buffer surface: per-handle state, not constants -------------
+  short pcm2[128];
+  for (int i = 0; i < 128; ++i) pcm2[i] = (short)(i * 50);
+  CHECK(miles_AIL_init_sample(sample, 3) == 1, "AIL_init_sample(STEREO_16) succeeds");
+  CHECK(miles_AIL_set_sample_buffer_count(sample, 4) == 1,
+        "AIL_set_sample_buffer_count(4) succeeds");
+  CHECK(miles_AIL_sample_buffer_available(sample) == 1,
+        "an unsized handle accepts its first buffer");
+  {
+    int pos = -1, len = -1, max_len = -1, pool_len = -1;
+    void* buf_ptr = nullptr;
+    miles_AIL_load_sample_buffer(sample, 0, pcm2, sizeof(pcm2));
+    CHECK(miles_AIL_sample_buffer_info(sample, &pos, &len, &max_len, &pool_len,
+                                       &buf_ptr) == 1 &&
+              pos == 0 && len == (int)sizeof(pcm2) &&
+              max_len == (int)sizeof(pcm2) &&
+              pool_len == 4 * (int)sizeof(pcm2) && buf_ptr == (void*)pcm2,
+          "AIL_sample_buffer_info reports the open buffer, its size and the ring");
+    CHECK(miles_AIL_sample_buffer_available(sample) == 0,
+          "a filled open buffer reports no space until it is submitted");
+  }
+  CHECK(miles_AIL_set_sample_user_data(sample, 2, 0xCAFEu) == 1 &&
+            miles_AIL_sample_user_data(sample, 2) == 0xCAFEu,
+        "AIL_sample_user_data slot round-trips");
+  CHECK(miles_AIL_sample_user_data(sample, 9) == 0,
+        "an out-of-range user-data slot reads 0");
+  CHECK(miles_AIL_minimum_sample_buffer_size(nullptr, 48000, 3) == 19200,
+        "AIL_minimum_sample_buffer_size(48000, STEREO_16) = 1/10 s = 19200 bytes");
+  {
+    static u32 miles_rate = 0;
+    static float miles_gain = -1.0f;
+    trt_audio_set_voice_hook(
+        [](u64, const void*, u32, u32 rate, u32, u32, u32, float gain, void*) -> int {
+          miles_rate = rate;
+          miles_gain = gain;
+          return 0;
+        },
+        nullptr);
+    miles_AIL_set_sample_playback_rate(sample, 22050);
+    // STEREO_16 handle: the mean of the two channel levels is the voice gain.
+    miles_AIL_set_sample_channel_levels(sample, 1.0f, 0.5f, 0.0f, 0.0f);
+    miles_AIL_start_sample(sample);
+    CHECK(miles_rate == 22050 && miles_gain > 0.749f && miles_gain < 0.751f,
+          "playback rate and channel levels reach the mixer voice (mean 0.75)");
+    trt_audio_set_voice_hook(nullptr, nullptr);
+  }
+  CHECK(miles_AIL_sample_buffer_available(sample) == 1,
+        "a submitted buffer is free again");
+  CHECK(miles_AIL_register_EOB_callback(sample, nullptr) == 1 &&
+            miles_AIL_end_sample(sample) == 1,
+        "AIL_end_sample completes with no EOB callback registered");
   CHECK(miles_AIL_free_sample_handle(sample) == 1, "AIL_free_sample_handle succeeds");
 
   void* stream = miles_AIL_open_stream(nullptr, "music.wav", 0);

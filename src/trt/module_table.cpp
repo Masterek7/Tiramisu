@@ -402,6 +402,29 @@ const impl_override k_impl_classes[] = {
     {"bink2w32.dll", nullptr, TRT_IMPL_NAMED_SILENT},
     {"mss32.dll", nullptr, TRT_IMPL_NAMED_SILENT},
     {"miles.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    // ...and the sample/stream surface inside that fallback is real: a handle
+    // decodes WAV/MP3/Ogg (or raw PCM) and submits it to the mixer, keeps the
+    // ring size, open buffer, user-data slots, per-channel levels and the EOB
+    // callback, and reports them back. Only the calls with nothing underneath
+    // them stay named-silent (no device latency probe, no 3D provider).
+    {"mss32.dll", "_AIL_allocate_sample_handle@4", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_init_sample@8", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_load_sample_buffer@16", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_mem_alloc_lock_info@12", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_mem_free_lock@4", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_minimum_sample_buffer_size@12", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_register_EOB_callback@8", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_release_sample_handle@4", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_resume_sample@4", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_sample_buffer_available@4", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_sample_buffer_info@24", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_sample_user_data@8", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_set_sample_buffer_count@8", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_set_sample_channel_levels@20", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_set_sample_playback_rate@8", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_set_sample_user_data@12", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_set_sample_volume_pan@12", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_stop_sample@4", TRT_IMPL_REAL},
     // Media Foundation hands out metadata + a clean EOS; no frames decode.
     {"mfplat.dll", nullptr, TRT_IMPL_NAMED_SILENT},
     {"mfreadwrite.dll", nullptr, TRT_IMPL_NAMED_SILENT},
@@ -416,6 +439,15 @@ const impl_override k_impl_classes[] = {
     {"mfplat.dll", "MFCreateMediaType", TRT_IMPL_REAL},
     {"mfplat.dll", "MFCreateMemoryBuffer", TRT_IMPL_REAL},
     {"mfplat.dll", "MFCreateSample", TRT_IMPL_REAL},
+    // The uncompressed-format stride is computed, not canned: the row rule and
+    // the bottom-up sign convention are the ones mfplat documents/applies.
+    {"mfplat.dll", "MFGetStrideForBitmapInfoHeader", TRT_IMPL_REAL},
+    // ...as are the raw attribute store and the async result: each holds the
+    // items/object it was given and answers them back (a MediaType is just
+    // that store with a major type, so classifying one REAL and not the other
+    // was the drift this file exists to prevent).
+    {"mfplat.dll", "MFCreateAttributes", TRT_IMPL_REAL},
+    {"mfplat.dll", "MFCreateAsyncResult", TRT_IMPL_REAL},
     // .NET Framework and the Steam auth layer are honest surfaces only.
     // mscoree: CorExitProcess is REAL (clean guest quit); entry points stay
     // named-silent because there is no CLR on the console.
@@ -471,6 +503,9 @@ bool g_impl_applied = false;
 // are consulted directly, so they can say REAL about one symbol inside a module
 // that is otherwise recording only.
 trt_impl_class symbol_override_class(const char* module, const char* symbol, bool* found) {
+  // mss32.dll and miles.dll register the identical AIL table, so one symbol
+  // list describes both; classify the second spelling by the first.
+  if (module && name_eq(module, "miles.dll")) module = "mss32.dll";
   for (const impl_override& o : k_impl_classes) {
     if (o.symbol && name_eq(o.module, module) && strcmp(o.symbol, symbol) == 0) {
       if (found) *found = true;
