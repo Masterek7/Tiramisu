@@ -406,6 +406,8 @@ const impl_override k_impl_classes[] = {
     {"bink2w64.dll", "BinkClose", TRT_IMPL_REAL},
     {"bink2w64.dll", "BinkDoFrame", TRT_IMPL_REAL},
     {"bink2w64.dll", "BinkNextFrame", TRT_IMPL_REAL},
+    // Real frame pacing from the parsed header's fps (see bridge_bink.cpp).
+    {"bink2w64.dll", "BinkWait", TRT_IMPL_REAL},
     {"bink2w64.dll", "BinkGoto", TRT_IMPL_REAL},
     {"bink2w64.dll", "BinkPause", TRT_IMPL_REAL},
     {"bink2w64.dll", "BinkShouldSkip", TRT_IMPL_REAL},

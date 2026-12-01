@@ -228,7 +228,10 @@ typedef enum {
 typedef struct trt_named_fn {
   const char* name;
   void* fn;
-  unsigned char impl_class; // TRT_IMPL_*, default 0 (REAL) for `{name, fn}`
+  // Defaulted so an export table can stay `{name, fn}` without tripping
+  // -Wmissing-field-initializers on every row; REAL is the honest default
+  // because a row that names a function has one.
+  unsigned char impl_class = TRT_IMPL_REAL;
 } trt_named_fn;
 
 void trt_module_register(const char* name, trt_route route,

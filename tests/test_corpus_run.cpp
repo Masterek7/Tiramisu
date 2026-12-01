@@ -750,9 +750,16 @@ com_obj g_res      = {g_res_vtbl};
 // render loop gets proven offline: thousands of context calls + a repeating
 // swapchain slot = Unity's frame loop spinning; the repeating SC slot is
 // Present (called once per frame).
-static u64 g_dev_hits[50];
+// All three counters are sized to the LARGEST vtbl (144) because the
+// fill_counting_seq instantiations cover the whole index range for every
+// family: the runtime `which` selects the family, so the compiler also
+// instantiates sc_thunk<49> while filling a 50-slot vtbl. Sizing each array
+// to its own slot count made that instantiation an out-of-bounds write
+// (-Warray-bounds, 206 reports); the extra 2.3 KB makes the instantiation
+// range safe for all three.
+static u64 g_dev_hits[144];
 static u64 g_ctx_hits[144];
-static u64 g_sc_hits[32];
+static u64 g_sc_hits[144];
 template <int N> static i64 TRT_GUEST_ABI dev_thunk(void) { ++g_dev_hits[N]; return 0; }
 template <int N> static i64 TRT_GUEST_ABI ctx_thunk(void) { ++g_ctx_hits[N]; return 0; }
 template <int N> static i64 TRT_GUEST_ABI sc_thunk(void) { ++g_sc_hits[N]; return 0; }

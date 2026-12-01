@@ -2457,7 +2457,6 @@ size_t trt_d3d9_generate_ffp_vs(u32 fvf, char* out, size_t cap) {
   // Minimal synthetic HLSL vertex shader for the fixed-function pipeline.
   // Covers common FVF position/color/texcoord layouts. This is a scaffold
   // for pre-shader D3D9 titles; full texture-stage emulation is future work.
-  const bool has_pos = (fvf & 0x0000FFFFu) != 0u;
   const bool has_color = (fvf & 0x00000040u) != 0u; // D3DFVF_DIFFUSE
   const bool has_tex = (fvf & 0x00000100u) != 0u;    // D3DFVF_TEX1
   char buf[1024];

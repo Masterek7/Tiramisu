@@ -359,7 +359,7 @@ int TRT_GUEST_ABI dd_GetDeviceData(void*, u32, void*, u32*, u32) {
 }
 int TRT_GUEST_ABI dd_SetDataFormat(void*, const void*) { return DI_OK_; }
 int TRT_GUEST_ABI dd_SetEventNotification(void*, void*) { return DI_OK_; }
-int TRT_GUEST_ABI dd_SetCooperativeLevel(void* self, void* hwnd, u32 level) {
+int TRT_GUEST_ABI dd_SetCooperativeLevel(void* self, void* /*hwnd*/, u32 level) {
   ((dinput_device*)self)->coop_level = level;
   return DI_OK_;
 }

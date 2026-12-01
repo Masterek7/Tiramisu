@@ -65,9 +65,9 @@ void w2a(const u16* in, char* out, u32 cap) {
 extern "C" {
 
 // ---- agent creation: real handle record ----
-void* TRT_GUEST_ABI wininet_InternetOpenW(const u16* agent, u32 access,
-                                          const u16* proxy, const u16* bypass,
-                                          u32 flags) {
+void* TRT_GUEST_ABI wininet_InternetOpenW(const u16* agent, u32 /*access*/,
+                                          const u16* /*proxy*/, const u16* /*bypass*/,
+                                          u32 /*flags*/) {
   char agent8[64];
   w2a(agent, agent8, sizeof(agent8));
   void* h = inet_alloc(0);
@@ -81,9 +81,9 @@ void* TRT_GUEST_ABI wininet_InternetOpenW(const u16* agent, u32 access,
   return h;
 }
 
-void* TRT_GUEST_ABI wininet_InternetOpenA(const char* agent, u32 access,
-                                          const char* proxy,
-                                          const char* bypass, u32 flags) {
+void* TRT_GUEST_ABI wininet_InternetOpenA(const char* agent, u32 /*access*/,
+                                          const char* /*proxy*/,
+                                          const char* /*bypass*/, u32 /*flags*/) {
   void* h = inet_alloc(0);
   char line[160];
   snprintf(line, sizeof(line),
@@ -186,7 +186,7 @@ void* TRT_GUEST_ABI wininet_HttpOpenRequestA(void* conn, const char* verb,
   return r;
 }
 
-int TRT_GUEST_ABI wininet_HttpSendRequestW(void* req, const u16* headers,
+int TRT_GUEST_ABI wininet_HttpSendRequestW(void* /*req*/, const u16* /*headers*/,
                                            u32 hdr_len, void* opt,
                                            u32 opt_len) {
   (void)hdr_len; (void)opt; (void)opt_len;
@@ -199,7 +199,7 @@ int TRT_GUEST_ABI wininet_HttpSendRequestW(void* req, const u16* headers,
   return 0;
 }
 
-int TRT_GUEST_ABI wininet_HttpSendRequestA(void* req, const char* headers,
+int TRT_GUEST_ABI wininet_HttpSendRequestA(void* /*req*/, const char* headers,
                                            u32 hdr_len, void* opt,
                                            u32 opt_len) {
   (void)headers; (void)hdr_len; (void)opt; (void)opt_len;
@@ -212,8 +212,8 @@ int TRT_GUEST_ABI wininet_HttpSendRequestA(void* req, const char* headers,
   return 0;
 }
 
-int TRT_GUEST_ABI wininet_InternetReadFile(void* file, void* buf,
-                                           u32 bytes, u32* read) {
+int TRT_GUEST_ABI wininet_InternetReadFile(void* file, void* /*buf*/,
+                                           u32 /*bytes*/, u32* read) {
   char line[128];
   if (!inet_valid(file)) {
     snprintf(line, sizeof(line),
@@ -245,7 +245,7 @@ int TRT_GUEST_ABI wininet_InternetCloseHandle(void* h) {
 }
 
 // ---- query verbs: honest failure (no data behind the records) ----
-int TRT_GUEST_ABI wininet_HttpQueryInfoA(void* req, u32 info, void* buf,
+int TRT_GUEST_ABI wininet_HttpQueryInfoA(void* req, u32 /*info*/, void* buf,
                                          u32* len, u32* idx) {
   (void)req; (void)buf; (void)len; (void)idx;
   char line[128];

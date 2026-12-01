@@ -444,7 +444,7 @@ int trt_bridge_register_bcrypt(void) {
   return 0;
 }
 
-void* TRT_GUEST_ABI crypt_CertOpenSystemStoreW(void* hprov, const u16* name) {
+void* TRT_GUEST_ABI crypt_CertOpenSystemStoreW(void* /*hprov*/, const u16* name) {
   char line[160];
   snprintf(line, sizeof(line),
            "crypt32: CertOpenSystemStoreW -> NULL (no cert store on console; "
@@ -453,7 +453,7 @@ void* TRT_GUEST_ABI crypt_CertOpenSystemStoreW(void* hprov, const u16* name) {
   return nullptr;
 }
 
-void* TRT_GUEST_ABI crypt_CertOpenSystemStoreA(void* hprov, const char* name) {
+void* TRT_GUEST_ABI crypt_CertOpenSystemStoreA(void* /*hprov*/, const char* name) {
   char line[160];
   snprintf(line, sizeof(line),
            "crypt32: CertOpenSystemStoreA -> NULL (no cert store on console; "
@@ -622,12 +622,12 @@ int TRT_GUEST_ABI crypt_CryptBinaryToStringA(const u8* bin, u32 cb_bin,
 // CertFindCertificateInStore: no cert store exists on the console, so no
 // certificate can ever match. NULL = "not found" (real Win32 semantics for an
 // empty store); OpenSSL treats it as untrusted and fails TLS by name.
-void* TRT_GUEST_ABI crypt_CertFindCertificateInStore(void* hCertStore,
-                                                     u32 dwCertEncodingType,
-                                                     u32 dwFindFlags,
-                                                     u32 dwFindType,
-                                                     const void* pvFindPara,
-                                                     void* pPrevCertContext) {
+void* TRT_GUEST_ABI crypt_CertFindCertificateInStore(void* /*hCertStore*/,
+                                                     u32 /*dwCertEncodingType*/,
+                                                     u32 /*dwFindFlags*/,
+                                                     u32 /*dwFindType*/,
+                                                     const void* /*pvFindPara*/,
+                                                     void* /*pPrevCertContext*/) {
   log_line("crypt32: CertFindCertificateInStore -> NULL (store is empty on "
            "console; TLS cert paths fail named)");
   return nullptr;

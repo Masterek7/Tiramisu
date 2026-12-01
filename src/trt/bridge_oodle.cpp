@@ -18,16 +18,16 @@ namespace oodlelog { static void line(const char* s) { trt_core_log(s); } }
 extern "C" {
 
 // OodleLZ_Decompress: int (const void* src, int src_len, void* dst, int dst_len, ...)
-int TRT_GUEST_ABI oodle_OodleLZ_Decompress(const void* src, int src_len,
-                                            void* dst, int dst_len, int fuzz,
-                                            int crc, int verbose, int* dst_bytes) {
+int TRT_GUEST_ABI oodle_OodleLZ_Decompress(const void* /*src*/, int /*src_len*/,
+                                            void* /*dst*/, int /*dst_len*/, int /*fuzz*/,
+                                            int /*crc*/, int /*verbose*/, int* dst_bytes) {
     log_line("oodle: OodleLZ_Decompress -> -1 (Oodle not implemented)");
     if (dst_bytes) *dst_bytes = 0;
     return -1;
 }
 
 void* TRT_GUEST_ABI oodle_Oodle_GetErrorHandler(void) { return nullptr; }
-void TRT_GUEST_ABI oodle_Oodle_SetErrorHandler(void* fn) {}
+void TRT_GUEST_ABI oodle_Oodle_SetErrorHandler(void* /*fn*/) {}
 
 }  // extern "C"
 

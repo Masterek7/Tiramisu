@@ -573,13 +573,13 @@ u32 TRT_GUEST_ABI dxs_Rel(void* self) {
   if (o->ref == 0) { free(o); return 0; }
   return o->ref;
 }
-int TRT_GUEST_ABI dxs_Begin(void* self) {
+int TRT_GUEST_ABI dxs_Begin(void* /*self*/) {
   // reset the batch; quads accumulate until Flush/End
   g_sprite_count = 0;
   g_sprite_tex = nullptr;
   return 0;
 }
-int TRT_GUEST_ABI dxs_Draw(void* self, void* tex, const void* src_rect,
+int TRT_GUEST_ABI dxs_Draw(void* /*self*/, void* tex, const void* src_rect,
                            const void* center, const void* pos, u32 color) {
   // D3DXSPRITE texture-space quad: src rect (u32[4] = x,y,w,h in texels
   // or 0 = whole texture), position (float[3]), color (ARGB).

@@ -16,7 +16,7 @@
 namespace {
 constexpr u32 k_err_no_data = 232;      // ERROR_NO_DATA
 constexpr u32 k_err_invalid_parameter = 87;
-constexpr u32 k_err_invalid_handle = 6;
+[[maybe_unused]] constexpr u32 k_err_invalid_handle = 6;
 
 // ICMP handle records (tag 0x49 = 'I')
 struct icmp_rec { u32 tag; };
@@ -49,7 +49,7 @@ static void line(const char* s) { trt_core_log(s); }
 
 extern "C" {
 
-u32 TRT_GUEST_ABI iphlp_GetAdaptersInfo(void* info, u32* len) {
+u32 TRT_GUEST_ABI iphlp_GetAdaptersInfo(void* /*info*/, u32* len) {
   char line[128];
   // real semantics: NULL buf or too-small cb returns the required size;
   // with no adapters the honest answer is NO_DATA
@@ -133,7 +133,7 @@ int TRT_GUEST_ABI iphlp_IcmpCloseHandle(void* h) {
 }
 
 int TRT_GUEST_ABI iphlp_IcmpSendEcho(void* h, u32 dest, void* send, u16 ssize,
-                                     void* opts, void* reply, u32 rsize,
+                                     void* opts, void* reply, u32 /*rsize*/,
                                      u32 timeout) {
   char line[160];
   (void)ssize; (void)opts; (void)reply; (void)timeout;
@@ -152,7 +152,7 @@ int TRT_GUEST_ABI iphlp_IcmpSendEcho(void* h, u32 dest, void* send, u16 ssize,
 }
 
 // GetNetworkParams: no network stack for the guest -> honest NO_DATA.
-u32 TRT_GUEST_ABI iphlp_GetNetworkParams(void* fixed_info, u32* len) {
+u32 TRT_GUEST_ABI iphlp_GetNetworkParams(void* /*fixed_info*/, u32* len) {
   char line[128];
   if (!len) {
     snprintf(line, sizeof(line),

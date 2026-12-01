@@ -326,7 +326,7 @@ int TRT_STDCALL trt_VerQueryValueA(const void* block, const char* sub, void** va
   return 1;
 }
 
-u32 TRT_STDCALL trt_VerLanguageNameW(u32 lang, u16* buf, u32 count) {
+u32 TRT_STDCALL trt_VerLanguageNameW(u32 /*lang*/, u16* buf, u32 count) {
   if (!buf || count == 0) return 0;
   // produce a simple name
   const u16* name = (const u16*)u"English (United States)";
@@ -336,7 +336,7 @@ u32 TRT_STDCALL trt_VerLanguageNameW(u32 lang, u16* buf, u32 count) {
   return n;
 }
 
-u32 TRT_STDCALL trt_VerLanguageNameA(u32 lang, char* buf, u32 count) {
+u32 TRT_STDCALL trt_VerLanguageNameA(u32 /*lang*/, char* buf, u32 count) {
   if (!buf || count == 0) return 0;
   const char* name = "English (United States)";
   u32 n = (u32)std::strlen(name);

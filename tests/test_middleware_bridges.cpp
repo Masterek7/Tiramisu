@@ -373,8 +373,28 @@ int main() {
           "the parsed header carries the file's 1280x720 geometry");
     CHECK(rh->Frames == 120 && rh->FrameNum == 1,
           "the parsed header carries the file's 120 frames");
-    CHECK(rh->FrameRate == 29 && rh->FrameRateDiv == 1001,
-          "the parsed header carries 30000/1001 fps");
+    // BINK::FrameRate/FrameRateDiv are the raw pair, not a rounded quotient:
+    // 30000/1001 must read back as 30000 and 1001 (a truncated 29 would be a
+    // different, slower movie).
+    CHECK(rh->FrameRate == 30000 && rh->FrameRateDiv == 1001,
+          "the parsed header carries 30000/1001 fps unrounded");
+    // BinkWait is real frame pacing: the frame just presented owns the screen
+    // for one period (1001/30000 s = 33.4 ms), then the next one is ready.
+    CHECK(bink_BinkWait(real_bnk) == 1,
+          "BinkWait stalls inside the first 33.4ms frame period");
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    CHECK(bink_BinkWait(real_bnk) == 0,
+          "BinkWait releases the next frame once one period has elapsed");
+    CHECK(bink_BinkNextFrame(real_bnk) == 0 && bink_BinkWait(real_bnk) == 1,
+          "BinkNextFrame restarts the frame period");
+    CHECK(bink_BinkGoto(real_bnk, 0, 0) == 0 && bink_BinkWait(real_bnk) == 0,
+          "BinkGoto shows its frame without inheriting the old wait");
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    bink_BinkPause(real_bnk, 1);
+    CHECK(bink_BinkWait(real_bnk) == 0, "a paused movie is never stalled");
+    bink_BinkPause(real_bnk, 0);
+    CHECK(bink_BinkWait(real_bnk) == 1,
+          "unpausing starts a fresh period instead of releasing instantly");
     CHECK(rh->NumTracks == 2, "the parsed header carries the two audio tracks");
     CHECK(trt_bink_snapshot_state(real_bnk, &snap) == 1 && snap.has_file &&
               snap.file_size == 44u + 1024u && snap.bink_type == 1,

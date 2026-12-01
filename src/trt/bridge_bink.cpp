@@ -13,10 +13,17 @@
 // terminate instead of soft-locking. The audio/IO surface (tracks, volumes,
 // speaker levels, mix bins, IO size, background IO, frame buffers, async
 // threads) is per handle and reported back, not dropped on the floor.
+//
+// BinkWait is real: the header's fps gives the frame period, so the call paces
+// the cutscene at the movie's own rate (a 30 fps .bik is held ~33.4 ms per
+// frame) instead of always answering "ready" and letting the caller spin at
+// its own speed. BinkNextFrame/BinkGoto/BinkPause recompute the deadline, so a
+// seek or an unpause never inherits a stale wait.
 #include "bridge_bink.h"
 #include "thunk.h"
 #include "trt.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -81,6 +88,9 @@ struct BinkInstance {
   int async_threads;
   int async_stop_requested;
   int async_frame_pending;
+  // frame pacing: the wall-clock instant the current frame stops being the
+  // one on screen (steady_clock nanoseconds). Zero means "no pacing yet".
+  unsigned long long next_frame_ns;
 };
 
 constexpr unsigned int k_bink_magic = 0x42494E4Bu;  // 'BINK'
@@ -166,15 +176,37 @@ static void bink_parse_header(FILE* fp, BinkHeader* hdr,
   hdr->FrameSize = u32_at(12);
   hdr->Width = u32_at(20);
   hdr->Height = u32_at(24);
-  const unsigned int fps_num = u32_at(28) ? u32_at(28) : 30u;
-  const unsigned int fps_den = u32_at(32) ? u32_at(32) : 1u;
-  hdr->FrameRate = fps_num / fps_den;
-  if (hdr->FrameRate == 0) hdr->FrameRate = 30;
-  hdr->FrameRateDiv = fps_den;
+  // BINK::FrameRate/FrameRateDiv are the raw numerator/denominator (the
+  // actual rate is FrameRate/FrameRateDiv, 0 meaning 1) -- storing the
+  // integer quotient here would turn 30000/1001 into 29, which is wrong for
+  // both the guest reading the struct and the frame period computed below.
+  hdr->FrameRate = u32_at(28) ? u32_at(28) : 30u;
+  hdr->FrameRateDiv = u32_at(32) ? u32_at(32) : 1u;
   hdr->NumTracks = u32_at(40);
   hdr->SndSize = 0;  // the audio blocks are interleaved; the header has no size
   hdr->FrameNum = 1;
   hdr->LastFrameNum = 1;
+}
+
+// Length of one frame in nanoseconds, from the header's raw rate pair.
+static unsigned long long bink_frame_period_ns(const BinkHeader& h) {
+  unsigned long long rate = h.FrameRate ? h.FrameRate : 30ull;
+  const unsigned long long div = h.FrameRateDiv ? h.FrameRateDiv : 1ull;
+  if (rate > 1000000ull) rate = 1000000ull;  // a bogus header cannot spin us
+  return 1000000000ull * div / rate;
+}
+
+static unsigned long long bink_now_ns() {
+  return static_cast<unsigned long long>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count());
+}
+
+// Start the clock for the frame the handle is on now.
+static void bink_restart_frame_clock(BinkInstance* inst) {
+  if (!inst) return;
+  inst->next_frame_ns = bink_now_ns() + bink_frame_period_ns(inst->hdr);
 }
 
 static void bink_release_instance(BinkInstance* inst) {
@@ -202,6 +234,7 @@ static BinkInstance* bink_open_named(const char* name, unsigned flags) {
   if (!fp) return inst;
   inst->fp = fp;
   bink_parse_header(fp, &inst->hdr, &inst->file_size);
+  bink_restart_frame_clock(inst);
   char line[192];
   snprintf(line, sizeof(line),
            "bink: opened %s (%ux%u, %u frame(s) @ %u/%u fps, %u track(s), "
@@ -269,13 +302,21 @@ int TRT_GUEST_ABI bink_BinkNextFrame(void* bnk) {
     if (!inst->paused && inst->hdr.FrameNum < inst->hdr.Frames) {
       ++inst->hdr.FrameNum;
     }
+    bink_restart_frame_clock(inst);
   }
   return 0;
 }
 
+// Nonzero while the current frame still owns the screen. The period comes from
+// the movie's own header, so a cutscene runs at its authored rate; a handle
+// with no readable movie (or a paused one) is always ready, so an unreadable
+// cutscene can never stall the title.
 int TRT_GUEST_ABI bink_BinkWait(void* bnk) {
-  (void)bnk;
-  return 0;  // 0 = ready for next frame immediately (never stalls cutscene timer)
+  auto* inst = as_bink(bnk);
+  if (!inst || !inst->fp || inst->paused) return 0;
+  if (inst->hdr.FrameNum >= inst->hdr.Frames) return 0;  // last frame is ready
+  if (inst->next_frame_ns == 0) return 0;
+  return bink_now_ns() < inst->next_frame_ns ? 1 : 0;
 }
 
 void TRT_GUEST_ABI bink_BinkGetRects(void* bnk, void* rects) {
@@ -336,7 +377,12 @@ int TRT_GUEST_ABI bink_BinkSetMixBinVolumes(void* bnk, int track, unsigned* bins
 
 int TRT_GUEST_ABI bink_BinkPause(void* bnk, int pause) {
   if (auto* inst = as_bink(bnk)) {
+    const int was_paused = inst->paused;
     inst->paused = pause ? 1 : 0;
+    // Resuming starts a fresh frame period; otherwise the paused wall time
+    // would count as elapsed and the first frame after the pause would be
+    // released immediately.
+    if (was_paused && !inst->paused) bink_restart_frame_clock(inst);
     return inst->paused;
   }
   return 0;
@@ -378,6 +424,9 @@ int TRT_GUEST_ABI bink_BinkGoto(void* bnk, unsigned frame, int flags) {
   (void)flags;
   if (auto* inst = as_bink(bnk)) {
     inst->hdr.FrameNum = (frame <= inst->hdr.Frames) ? frame : inst->hdr.Frames;
+    // A seek shows the frame it lands on right away: mark the period as
+    // already elapsed instead of restarting it.
+    inst->next_frame_ns = bink_now_ns();
   }
   return 0;
 }

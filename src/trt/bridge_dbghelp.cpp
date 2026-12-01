@@ -189,8 +189,8 @@ u32 TRT_GUEST_ABI dbg_SymGetOptions(void) {
   return g_sym_options;
 }
 
-u64 TRT_GUEST_ABI dbg_SymLoadModuleEx(void* proc, void* file, const u16* name,
-                                      const u16* image, u64 base, u32 size,
+u64 TRT_GUEST_ABI dbg_SymLoadModuleEx(void* proc, void* file, const u16* /*name*/,
+                                      const u16* /*image*/, u64 base, u32 /*size*/,
                                       void* data, u32 flags) {
   char line[224];
   (void)proc; (void)file; (void)data; (void)flags;
@@ -229,7 +229,7 @@ void* TRT_GUEST_ABI dbg_ImageDirectoryEntryToDataEx(void* base, int image,
 // Writes through the VFS into the game dir (C:\crash-<time>.txt): exception
 // address, thread id, and the loaded guest module list from the image
 // registry. Returns TRUE and names the dump path in the log.
-int TRT_GUEST_ABI dbg_MiniDumpWriteDump(void* proc, u32 pid, void* file_h,
+int TRT_GUEST_ABI dbg_MiniDumpWriteDump(void* /*proc*/, u32 pid, void* file_h,
                                         u32 type, void* exc, void* user,
                                         void* cb) {
   (void)pid; (void)file_h; (void)type; (void)user; (void)cb;

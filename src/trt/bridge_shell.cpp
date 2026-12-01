@@ -60,7 +60,7 @@ namespace {
 constexpr int S_OK_ = 0;
 constexpr int E_FAIL_ = (int)0x80004005;
 constexpr int E_INVALIDARG_ = (int)0x80070057;
-constexpr int E_HANDLE_ = (int)0x80070006;
+[[maybe_unused]] constexpr int E_HANDLE_ = (int)0x80070006;
 constexpr u32 k_max_path = 260;
 constexpr u32 CSIDL_FLAG_CREATE = 0x8000;
 
@@ -149,7 +149,7 @@ int TRT_GUEST_ABI shell_SHGetFolderPathW(void* hwnd, u32 csidl, void* token,
   return S_OK_;
 }
 
-int TRT_GUEST_ABI shell_SHGetFolderPathA(void* hwnd, u32 csidl, void* token,
+int TRT_GUEST_ABI shell_SHGetFolderPathA(void* /*hwnd*/, u32 csidl, void* /*token*/,
                                          u32 flags, char* path_out) {
   if (!path_out) return E_INVALIDARG_;
   if (csidl_path(csidl, path_out, k_max_path) != 0) {
@@ -288,7 +288,7 @@ int TRT_GUEST_ABI shell_ShellExecuteExA(void* info) {
 }
 
 void* TRT_GUEST_ABI shell_ShellExecuteW(void* hwnd, const u16* verb,
-                                        const u16* file, const u16* args,
+                                        const u16* /*file*/, const u16* args,
                                         const u16* dir, int show) {
   (void)hwnd; (void)show; (void)dir; (void)args;
   char verb8[32] = "?";
@@ -306,7 +306,7 @@ void* TRT_GUEST_ABI shell_ShellExecuteW(void* hwnd, const u16* verb,
 }
 
 void* TRT_GUEST_ABI shell_ShellExecuteA(void* hwnd, const char* verb,
-                                        const char* file, const char* args,
+                                        const char* /*file*/, const char* args,
                                         const char* dir, int show) {
   (void)hwnd; (void)show; (void)dir; (void)args;
   char line[128];
@@ -391,7 +391,7 @@ u16** TRT_GUEST_ABI shell_CommandLineToArgvW(const u16* cmdline, i32* count) {
 // ---- SHFileOperationW (UnityPlayer): file copy/move/delete/rename.
 // v0: no shell file ops — fail VISIBLY with the op code named so the work
 // item is in the log, never silently pretend success.
-int TRT_GUEST_ABI shell_SHFileOperationW(void* op) {
+int TRT_GUEST_ABI shell_SHFileOperationW(void* /*op*/) {
   char line[128];
   snprintf(line, sizeof(line),
            "shell: SHFileOperationW -> 0xDE7A (named: no shell file ops yet)");
@@ -419,7 +419,7 @@ u32 TRT_GUEST_ABI shell_DragQueryFileW(void* hdrop, u32 idx, u16* buf, u32 cch) 
   return 0;
 }
 
-void* TRT_GUEST_ABI shell_SHBrowseForFolderW(const void* browse_info) {
+void* TRT_GUEST_ABI shell_SHBrowseForFolderW(const void* /*browse_info*/) {
   // No shell folder browser on the console. NULL = the user cancelled the
   // dialog (real semantics); the caller falls back to typed path entry.
   char line[128];

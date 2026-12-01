@@ -2171,8 +2171,8 @@ void TRT_GUEST_ABI cmd_copy_resource(void* self, void* dst, void* src) {
 }
 
 void TRT_GUEST_ABI cmd_copy_tiles(void* self, void* tiled,
-                                  const void* start_coord,
-                                  const void* region_size, void* buffer,
+                                  const void* /*start_coord*/,
+                                  const void* /*region_size*/, void* buffer,
                                   u64 buf_off, u32 flags) {
   auto* cl = (d3d12_cmd_list*)self;
   if (!tiled || !buffer) {

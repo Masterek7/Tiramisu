@@ -77,15 +77,15 @@ constexpr int FMOD_OK_ = 0;
 constexpr int FMOD_ERR_INVALID_PARAM_ = 28;
 constexpr int FMOD_ERR_INVALID_HANDLE_ = 27;
 constexpr int FMOD_ERR_FILE_NOT_FOUND_ = 15;
-constexpr int FMOD_ERR_UNSUPPORTED_ = 64;
-constexpr int FMOD_ERR_NOTREADY_ = 43;
+[[maybe_unused]] constexpr int FMOD_ERR_UNSUPPORTED_ = 64;
+[[maybe_unused]] constexpr int FMOD_ERR_NOTREADY_ = 43;
 
 // ---- FMOD mode flags (subset the bridge reads) ----
-constexpr u32 FMOD_LOOP_OFF_ = 0x00000001u;
+[[maybe_unused]] constexpr u32 FMOD_LOOP_OFF_ = 0x00000001u;
 constexpr u32 FMOD_LOOP_NORMAL_ = 0x00000002u;
 constexpr u32 FMOD_LOOP_BIDI_ = 0x00000004u;
 constexpr u32 FMOD_OPENMEMORY_ = 0x00000800u;
-constexpr u32 FMOD_OPENRAW_ = 0x00001000u;
+[[maybe_unused]] constexpr u32 FMOD_OPENRAW_ = 0x00001000u;
 constexpr u32 FMOD_CREATESTREAM_ = 0x00000080u;
 
 // ---- object model ----
@@ -291,7 +291,7 @@ int wav_decode(const u8* data, u32 size, fmod_sound* out) {
 
 // RAW PCM via exinfo (FMOD_OPENRAW / FMOD_OPENMEMORY with exinfo): the guest
 // hands us the layout directly.
-int raw_decode(const void* data, u32 size, const void* exinfo, fmod_sound* out) {
+[[maybe_unused]] int raw_decode(const void* /*data*/, u32 size, const void* exinfo, fmod_sound* out) {
   if (!exinfo) return -1;
   // FMOD_CREATESOUNDEXINFO layout (x64): cbsize(4) length(4) ... decodeoffset
   // (4) ... numchannels(+0x24?) — offsets differ across versions; read the
@@ -695,7 +695,7 @@ int TRT_GUEST_ABI fmod_Sound_GetLength(void* snd, u32* len, u32 unit) {
 // (sys, sound, channelgroup). Fixed to the real order; the Mono door and
 // native games both pass sound second.
 int TRT_GUEST_ABI fmod_System_PlaySound(void* sys, void* sound,
-                                        void* channelgroup, int paused,
+                                        void* /*channelgroup*/, int paused,
                                         void** out) {
   (void)sys;
   if (!out) return FMOD_ERR_INVALID_PARAM_;

@@ -211,7 +211,7 @@ struct img_info {
 };
 
 // DXGI_FORMAT constants we emit
-constexpr u32 k_dxgi_b8g8r8a8 = 87;
+[[maybe_unused]] constexpr u32 k_dxgi_b8g8r8a8 = 87;
 constexpr u32 k_dxgi_r8g8b8a8 = 28;
 
 void fill_info(const img_px& p, img_info* info) {

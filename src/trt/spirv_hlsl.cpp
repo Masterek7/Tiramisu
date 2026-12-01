@@ -325,7 +325,7 @@ struct spv_type {
   bool arrayed = false;
   u32 sampled = 1;   // 1=sampled, 2=storage
   u32 storage_class = 0;
-  std::vector<u32> members;
+  std::vector<u32> members = {};
   u32 len_const_id = 0;
 };
 

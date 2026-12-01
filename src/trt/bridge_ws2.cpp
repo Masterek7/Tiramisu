@@ -2228,7 +2228,7 @@ i32 TRT_GUEST_ABI ws2_WSAStringToAddressA(const char* AddressString,
 // getservbyname/getservbyport: no /etc/services database is shipped with the
 // runtime. NULL = "service unknown" (real semantics); callers fall back to
 // literal port numbers, which is all OpenSSL ever needs.
-void* TRT_GUEST_ABI ws2_getservbyname(const char* name,
+void* TRT_GUEST_ABI ws2_getservbyname(const char* /*name*/,
                                                const char* proto) {
   (void)proto;
   set_wsa_err(k_wsa_host_not_found);  // WSANO_DATA: name has no record

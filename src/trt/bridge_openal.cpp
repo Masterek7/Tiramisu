@@ -68,11 +68,11 @@ constexpr u32 AL_POSITION = 0x1004;
 constexpr u32 AL_VELOCITY = 0x1006;
 constexpr u32 AL_LOOPING = 0x1007;
 constexpr u32 AL_BUFFER = 0x1009;
-constexpr u32 AL_DISTANCE_MODEL = 0xD000;
+[[maybe_unused]] constexpr u32 AL_DISTANCE_MODEL = 0xD000;
 constexpr u32 AL_VENDOR = 0xB001, AL_VERSION = 0xB002,
               AL_RENDERER = 0xB003, AL_EXTENSIONS = 0xB004;
 constexpr u32 ALC_NO_ERROR = 0;
-constexpr u32 ALC_INVALID_DEVICE = 0xA001;
+[[maybe_unused]] constexpr u32 ALC_INVALID_DEVICE = 0xA001;
 constexpr u32 ALC_DEFAULT_DEVICE_SPECIFIER = 0x1004;
 constexpr u32 ALC_DEVICE_SPECIFIER = 0x1005;
 

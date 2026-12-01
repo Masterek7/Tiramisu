@@ -3597,7 +3597,7 @@ void apply_child_env_block(void* env, u32 flags) {
 }  // close extern "C" briefly for C++ helpers returning STL types
 namespace {
 
-std::string lower_basename(const std::string& path) {
+extern "C++" std::string lower_basename(const std::string& path) {
   size_t s = path.find_last_of("/\\");
   std::string base = (s == std::string::npos) ? path : path.substr(s + 1);
   for (char& c : base) {
@@ -3606,7 +3606,7 @@ std::string lower_basename(const std::string& path) {
   return base;
 }
 
-std::string extract_exe_target(const u16* app, const u16* cmdline) {
+extern "C++" std::string extract_exe_target(const u16* app, const u16* cmdline) {
   auto utf8_of = [](const u16* s) -> std::string {
     if (!s) return {};
     size_t n = 0;
@@ -3934,7 +3934,7 @@ char find_lower_c(char c) {
   return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
 }
 
-std::string find_lower_str(const char* s) {
+extern "C++" std::string find_lower_str(const char* s) {
   std::string out;
   if (!s) return out;
   for (; *s; ++s) out.push_back(find_lower_c(*s));
@@ -7820,14 +7820,11 @@ std::atomic_flag g_cv_table_lock = ATOMIC_FLAG_INIT;
 // no-op by Win32 contract, but a wake that lands while the waiter is still
 // BETWEEN lock-release and wait-registration is a LOST WAKEUP (measured live:
 // Godot's tid=11 parked forever in SleepConditionVariableSRW while holding a
-// CS, wedging the whole boot). Counters + the g_cv_wake_mu-serialized wait
-// below make the window impossible instead of invisible.
+// CS, wedging the whole boot). Counters + the per-slot lock held across
+// "release the user lock -> register as waiter" make the window impossible
+// instead of invisible (see trt_SleepConditionVariableSRW).
 std::atomic<u64> g_cv_waits{0}, g_cv_wake_single{0}, g_cv_wake_all{0},
     g_cv_wake_no_waiter{0}, g_cv_timeouts{0}, g_cv_wokes{0};
-// Serializes "release the user lock -> register as waiter" against Wake*,
-// closing the lost-wakeup window. Global (not per-slot): wake frequency is
-// low and correctness beats contention here.
-static std::mutex g_cv_wake_mu;
 static std::atomic<bool> g_cv_exhaustion_named{false};
 
 cv_slot* cv_get(void* key) {
@@ -8146,14 +8143,14 @@ void gap_trace_dump_if_changed(void) {
   static u64 s_last_dumped_seq = 0;
   static u64 s_last_seen_seq = 0;
   static bool s_final_dumped = false;
-  static bool s_trap_arm_attempted = false;
+  [[maybe_unused]] static bool s_trap_arm_attempted = false;
   gap_entry snap[8];
   u64 seq = 0;
   u64 newcalls = 0;
   u64 guest_cpu = 0, proc_cpu = 0;
   int n = 0;
   bool final_dump = false;
-  long long quiet_ms = 0;
+  [[maybe_unused]] long long quiet_ms = 0;
   {
     std::lock_guard<std::mutex> lk(g_gap_mu);
     seq = g_gap_seq;

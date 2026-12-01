@@ -33,7 +33,7 @@ void TRT_STDCALL trt_SetLastError(u32 e);
 namespace {
 
 // ---- Win32 constants ------------------------------------------------------
-constexpr u32 kFlagProcArch = 0x01, kFlagLang = 0x02, kFlagAsmDir = 0x04,
+[[maybe_unused]] constexpr u32 kFlagProcArch = 0x01, kFlagLang = 0x02, kFlagAsmDir = 0x04,
               kFlagResName = 0x08, kFlagSetProcessDefault = 0x10,
               kFlagAppName = 0x20, kFlagModule = 0x80;
 constexpr u32 kDeactForceEarly = 0x1;

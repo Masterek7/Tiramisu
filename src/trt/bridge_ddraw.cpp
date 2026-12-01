@@ -34,7 +34,7 @@ namespace {
 constexpr int DD_OK_ = 0;
 constexpr int E_NOTIMPL_DD = (int)0x80004001;
 constexpr int DDERR_INVALIDPARAM_ = (int)0x80070057;
-constexpr int DDERR_UNSUPPORTED_ = (int)0x80004025;
+[[maybe_unused]] constexpr int DDERR_UNSUPPORTED_ = (int)0x80004025;
 
 // display mode the console host runs (the swapchain size)
 u32 g_disp_w = 1280;

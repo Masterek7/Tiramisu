@@ -27,7 +27,7 @@ if [[ -z "${SKIP_PRECOMPILE:-}" || ! -f "$out/libtrt.a" ]]; then
   printf '%s\n' src/trt/*.cpp | xargs -P"${TRT_JOBS:-4}" -I{} bash -c '
     f="$1"
     base="$(basename "$f" .cpp)"
-    clang++ -std=c++20 -O2 -Wall -fno-pie -Ithird_party/mono/usr/include/mono-2.0 -c "$f" -o "'"$objdir"'/${base}.o"
+    clang++ -std=c++20 -O2 -Wall -Wextra -fno-pie -Ithird_party/mono/usr/include/mono-2.0 -c "$f" -o "'"$objdir"'/${base}.o"
   ' _ {}
   clang -O2 -Wall -fno-pie -c src/host/vendor/miniz_tinfl.c -o "$objdir/miniz_tinfl.o"
   clang -std=gnu11 -O2 -fno-pie -c src/trt/mojo_hlsl.c -o "$objdir/mojo_hlsl.o"

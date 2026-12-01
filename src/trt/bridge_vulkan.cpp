@@ -228,7 +228,7 @@ static void vk_logf(const char* fmt, ...) {
 }
 
 static constexpr i32 VK_SUCCESS_V = 0;
-static constexpr i32 VK_NOT_READY_V = 1;
+[[maybe_unused]] static constexpr i32 VK_NOT_READY_V = 1;
 static constexpr i32 VK_EVENT_SET_V = 3;
 static constexpr i32 VK_EVENT_RESET_V = 4;
 static constexpr i32 VK_INCOMPLETE_V = 5;

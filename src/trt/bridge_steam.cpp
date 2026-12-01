@@ -40,8 +40,8 @@ void* g_pSteamClientGameServer = nullptr;
 
 namespace {
 
-constexpr int S_OK_ = 0;
-constexpr int E_FAIL_ = 0x80004005;
+[[maybe_unused]] constexpr int S_OK_ = 0;
+[[maybe_unused]] constexpr int E_FAIL_ = 0x80004005;
 
 // ---- the app context ----
 u32 g_app_id = 0;
@@ -2323,8 +2323,12 @@ const char* TRT_GUEST_ABI trt_SteamAPI_ISteamApps_GetCurrentGameLanguage(void*) 
 }
 u32 TRT_GUEST_ABI trt_SteamAPI_ISteamUtils_GetAppID(void*) { return g_app_id; }
 
-#define STEAM_IFACE_FN(idx) \
-  static void* TRT_GUEST_ABI steam_iface_##idx(void) { return steam_get_iface(idx); }
+// Each interface accessor is only referenced by the registry rows for the
+// interfaces the corpus actually asks for; the rest stay callable but unused.
+#define STEAM_IFACE_FN(idx)                             \
+  [[maybe_unused]] static void* TRT_GUEST_ABI steam_iface_##idx(void) { \
+    return steam_get_iface(idx);                        \
+  }
 STEAM_IFACE_FN(1)  STEAM_IFACE_FN(2)  STEAM_IFACE_FN(3)
 STEAM_IFACE_FN(6)  STEAM_IFACE_FN(7)  STEAM_IFACE_FN(8)  STEAM_IFACE_FN(9)
 STEAM_IFACE_FN(11) STEAM_IFACE_FN(12) STEAM_IFACE_FN(13) STEAM_IFACE_FN(14)

@@ -263,7 +263,7 @@ u32 TRT_GUEST_ABI wsp_EnumPrintersA(u32, const void*, u32, u8* buf, u32 buf_len,
                                     u32* needed, u32* returned) {
   return wsp_EnumPrintersW(0, nullptr, 0, buf, buf_len, needed, returned);
 }
-u32 TRT_GUEST_ABI wsp_GetDefaultPrinterW(void* buf, u32* size) {
+u32 TRT_GUEST_ABI wsp_GetDefaultPrinterW(void* /*buf*/, u32* size) {
   if (size) *size = 0;
   return 0;  // ERROR_FILE_NOT_FOUND by GetLastError semantics; FALSE
 }

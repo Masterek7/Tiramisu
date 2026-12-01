@@ -16,9 +16,9 @@
 
 namespace {
 
-constexpr u32 k_err_invalid_parameter = 87;
-constexpr u32 k_err_insuff_buffer = 122;  // ERROR_INSUFFICIENT_BUFFER
-constexpr u32 k_err_invalid_handle = 6;
+[[maybe_unused]] constexpr u32 k_err_invalid_parameter = 87;
+[[maybe_unused]] constexpr u32 k_err_insuff_buffer = 122;  // ERROR_INSUFFICIENT_BUFFER
+[[maybe_unused]] constexpr u32 k_err_invalid_handle = 6;
 
 namespace psapilog {
 static void line(const char* s) { trt_core_log(s); }
@@ -31,7 +31,7 @@ extern "C" {
 
 // Enumerate the loaded guest images' module handles (the 0x4D-tagged
 // registry handles — the same ones LoadLibraryW/GetModuleHandleW return).
-int TRT_GUEST_ABI psapi_K32EnumProcessModules(void* proc, void** lphandle,
+int TRT_GUEST_ABI psapi_K32EnumProcessModules(void* /*proc*/, void** lphandle,
                                               u32 cb, u32* needed) {
   char line[160];
   if (!lphandle) {
@@ -90,7 +90,7 @@ static int resolve_image_index(void* mod) {
   return -1;
 }
 
-int TRT_GUEST_ABI psapi_K32GetModuleFileNameExW(void* proc, void* mod,
+int TRT_GUEST_ABI psapi_K32GetModuleFileNameExW(void* /*proc*/, void* mod,
                                                 u16* out, u32 cap) {
   char line[256];
   char host8[512];
@@ -122,7 +122,7 @@ int TRT_GUEST_ABI psapi_K32GetModuleFileNameExW(void* proc, void* mod,
   return (int)o;
 }
 
-int TRT_GUEST_ABI psapi_K32GetModuleFileNameExA(void* proc, void* mod,
+int TRT_GUEST_ABI psapi_K32GetModuleFileNameExA(void* /*proc*/, void* mod,
                                                 char* out, u32 cap) {
   char line[256];
   int found = resolve_image_index(mod);
@@ -182,7 +182,7 @@ int TRT_GUEST_ABI psapi_GetModuleFileNameExA(void* proc, void* mod,
   return psapi_K32GetModuleFileNameExA(proc, mod, out, cap);
 }
 
-int TRT_GUEST_ABI psapi_K32GetModuleBaseNameW(void* proc, void* mod,
+int TRT_GUEST_ABI psapi_K32GetModuleBaseNameW(void* /*proc*/, void* mod,
                                               u16* out, u32 cap) {
   char line[192];
   int found = resolve_image_index(mod);

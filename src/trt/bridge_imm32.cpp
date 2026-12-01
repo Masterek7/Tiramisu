@@ -165,7 +165,7 @@ void* TRT_GUEST_ABI imm_ImmGetDefaultIMEWnd(void* hwnd) {
 // ImmGetIMEFileNameA: no IME is installed on the console, so there is no
 // IME file name. 0 = ERROR_INSUFFICIENT_BUFFER-style empty name; SDL treats
 // "no IME file" as "IME absent" and uses raw keyboard input.
-u32 TRT_GUEST_ABI imm_ImmGetIMEFileNameA(void* hwnd, char* buf, u32 max_len) {
+u32 TRT_GUEST_ABI imm_ImmGetIMEFileNameA(void* /*hwnd*/, char* /*buf*/, u32 /*max_len*/) {
   log_line("imm32: ImmGetIMEFileNameA -> 0 (no IME installed on console)");
   return 0;
 }

@@ -544,13 +544,13 @@ static std::atomic<u32> g_spin_main_tid{0};
 static std::atomic<unsigned long long> g_spin_last_fast_ms{0};
 static std::atomic<bool> g_spin_sampler_started{false};
 static std::atomic<bool> g_spin_worker_exit_seen{false};
-static std::atomic<unsigned> g_spin_samples_done{0};
+[[maybe_unused]] static std::atomic<unsigned> g_spin_samples_done{0};
 // .233 DIAG: wall time of the last loop-sampler sample -- the
 // 2s spacing gate below reads it (see spin_main_ip_sampler).
-static std::atomic<unsigned long long> g_spin_last_sample_ms{0};
+[[maybe_unused]] static std::atomic<unsigned long long> g_spin_last_sample_ms{0};
 // .230 FIX: the WAKE-MAIN SetEvent fires at most once per
 // process run (see the sampler).
-static std::atomic<bool> g_spin_wake_done{false};
+[[maybe_unused]] static std::atomic<bool> g_spin_wake_done{false};
 // .231 DIAG: tid of the most recent ExitThread (set in
 // trt_ExitThread); the WAITED-THREAD line compares it
 // with the waited-on TID.
@@ -560,7 +560,7 @@ static void spin_main_ip_sampler();
 // after the sampler, before thread_alive_locked).
 static bool spin_host_nearest_export(u64 rip, char* name_buf,
                                      size_t name_cap, u64* off_out);
-static unsigned spin_read_stack_qwords(u64 rsp, u64* out,
+[[maybe_unused]] static unsigned spin_read_stack_qwords(u64 rsp, u64* out,
                                        unsigned n);
 // .241 FIX: the stack reader calls the guarded qword read
 // (defined below); the forward declaration keeps the call
@@ -569,7 +569,7 @@ static int spin_read_qword_guarded(u64 addr, u64* out);
 // .230 FIX-DESIGN: NtQueryObject type (+ name) for the
 // waited-on handle (defined after the sampler, next to
 // the other .229 helpers).
-static bool spin_query_handle_info(void* h, char* type_buf,
+[[maybe_unused]] static bool spin_query_handle_info(void* h, char* type_buf,
                                    size_t type_cap, char* name_buf,
                                    size_t name_cap);
 static unsigned long long spin_now_ms() {
@@ -977,7 +977,7 @@ static void spin_main_ip_sampler() {
 // (Length +0x58, Buffer +0x60). Validates MZ + sane SizeOfImage
 // per entry. Name is copied qword-wise (guarded) and truncated to
 // the buffer. Returns false when no loaded module contains addr.
-static bool spin_host_module_of(u64 addr, char* name_buf, size_t name_cap,
+[[maybe_unused]] static bool spin_host_module_of(u64 addr, char* name_buf, size_t name_cap,
                                 u64* off_out) {
 #if defined(_WIN32)
   if (!addr || !name_buf || name_cap == 0) return false;
@@ -1130,7 +1130,7 @@ static bool spin_host_nearest_export(u64 rip, char* name_buf,
 // would risk C2712 (objects with destructors across __try),
 // so the guarded reads live here, where every local is POD.
 // Returns how many qwords were read before a fault (if any).
-static unsigned spin_read_stack_qwords(u64 rsp, u64* out,
+[[maybe_unused]] static unsigned spin_read_stack_qwords(u64 rsp, u64* out,
                                        unsigned n) {
 #if defined(_WIN32)
   // .241 FIX: this function NO LONGER has a __try. The .240
@@ -1174,7 +1174,7 @@ static unsigned spin_read_stack_qwords(u64 rsp, u64* out,
 // handle main is waiting on. Returns false when the type
 // cannot be read (bad handle, unknown type); the name is
 // best-effort ("none" when unnamed or unreadable).
-static bool spin_query_handle_info(void* h, char* type_buf,
+[[maybe_unused]] static bool spin_query_handle_info(void* h, char* type_buf,
                                    size_t type_cap, char* name_buf,
                                    size_t name_cap) {
 #if defined(_WIN32)
@@ -1341,12 +1341,12 @@ static void spin_capture_stage(u32 tid, const char* stage) {
 // spin_capture_ip). "open" / "resume" / "close" / "fnlookup"
 // still log live -- the target is running at those points.
 // Never trt_core_log while the target is suspended.
-static void spin_capture_stage_buf(u32 tid, const char* stage,
+[[maybe_unused]] static void spin_capture_stage_buf(u32 tid, const char* stage,
                                    const char** buf, int* n) {
   (void)tid;
   if (*n < 2) buf[(*n)++] = stage;
 }
-static void spin_capture_stage_flush(u32 tid, const char** buf,
+[[maybe_unused]] static void spin_capture_stage_flush(u32 tid, const char** buf,
                                      int n) {
   for (int i = 0; i < n; ++i) spin_capture_stage(tid, buf[i]);
 }
@@ -1395,11 +1395,11 @@ static void spin_capture_stage_flush(u32 tid, const char** buf,
 #define TRT_THREAD_NOINLINE __attribute__((noinline))
 #endif
 
-static TRT_THREAD_NOINLINE u64 spin_deref_qword(u64 addr) {
+[[maybe_unused]] static TRT_THREAD_NOINLINE u64 spin_deref_qword(u64 addr) {
   return *(const u64*)(uintptr_t)addr;
 }
 
-static TRT_THREAD_NOINLINE int spin_read_qword_guarded(u64 addr,
+[[maybe_unused]] static TRT_THREAD_NOINLINE int spin_read_qword_guarded(u64 addr,
                                                       u64* out) {
 #if defined(_WIN32)
   int ok = 0;
@@ -1445,7 +1445,7 @@ static TRT_THREAD_NOINLINE int spin_read_qword_guarded(u64 addr,
 // read does. step_out: 1 = fn_range(rip), 2 = nearest_
 // export, 3 = fn_range(stk[0]), 4 = stack loop. Returns 1
 // on success, 0 on fault (step_out set).
-static int spin_fnlookup_guarded(spin_ip_sample* s, int* step_out) {
+[[maybe_unused]] static int spin_fnlookup_guarded(spin_ip_sample* s, int* step_out) {
 #if defined(_WIN32)
   if (step_out) *step_out = 0;
   if (!s || !s->rip) return 1;
@@ -1515,7 +1515,7 @@ static int spin_fnlookup_guarded(spin_ip_sample* s, int* step_out) {
 #endif
 }
 
-static int spin_capture_ip(u32 tid, spin_ip_sample* s) {
+[[maybe_unused]] static int spin_capture_ip(u32 tid, spin_ip_sample* s) {
 #if defined(_WIN32)
   if (!tid || !s) return 0;
   // .238 FIX: stage-marker buffer -- "suspend" / "context"
@@ -1634,19 +1634,19 @@ static int spin_capture_ip(u32 tid, spin_ip_sample* s) {
   return 0;
 #endif
 }
-static std::atomic<unsigned> g_gap_samples_done{0};
-static std::atomic<unsigned long long> g_gap_last_sample_ms{0};
+[[maybe_unused]] static std::atomic<unsigned> g_gap_samples_done{0};
+[[maybe_unused]] static std::atomic<unsigned long long> g_gap_last_sample_ms{0};
 // .236 FIX: tid whose capture faulted (GAP-CAPTURE-FAULT) -- never
 // capture it again (GAP-CAPTURE-SKIP). Set in the gap sampler.
-static std::atomic<u32> g_gap_capture_fault_tid{0};
+[[maybe_unused]] static std::atomic<u32> g_gap_capture_fault_tid{0};
 // .241 FIX: two-strike blacklist -- strike 1 only records
 // (last-fault tid + count in the atomics below); strike 2
 // (consecutive fault on the same tid) sets the blacklist
 // above. A single transient capture fault no longer kills
 // the tid forever (the .240 Ultrapool run: TRY stuck at 3
 // vs .238's 171). A capture success resets the count.
-static std::atomic<u32> g_gap_last_fault_tid{0};
-static std::atomic<unsigned> g_gap_capture_fault_strikes{0};
+[[maybe_unused]] static std::atomic<u32> g_gap_last_fault_tid{0};
+[[maybe_unused]] static std::atomic<unsigned> g_gap_capture_fault_strikes{0};
 
 // Requires g_obj_mu held. Refresh + read a guest thread's liveness:
 // alive=true means the thread is still executing somewhere (guest code

@@ -34,7 +34,7 @@ struct decoder {
     return v;
   }
   u32 i32() { return d32(); }
-  u8 v8;
+  u8 v8 = 0;
 };
 
 struct modrm_t {

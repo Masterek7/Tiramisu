@@ -2,6 +2,59 @@
 
 Entries are appended as work lands; every claim points at a gate or a file.
 
+## 2026-12-01 — zero-warning runtime, real Bink frame pacing, unrounded fps
+
+- **`src/trt/trt.h`:** `trt_named_fn::impl_class` got a default initializer
+  (`= TRT_IMPL_REAL`). Every export table in the tree is written `{name, fn}`,
+  so `-Wmissing-field-initializers` fired on **3583** rows even though the
+  field was already documented as "default 0 (REAL)". The default removes all
+  of them and changes no classification — the value is still 0.
+- **`src/trt` is now `-Wall -Wextra` clean (3723 → 0).** After the default
+  above, the residue was 95 unused parameters, 18 unused constants, 12 unused
+  functions, 11 unused variables, 3 `-Wreturn-type-c-linkage`, 3 missing field
+  initializers and 1 set-but-unused. Parameters became unnamed (`void* /*cfg*/`)
+  so the guest-ABI signature and its arity are untouched; documentation-only
+  error constants and diagnostic helpers became `[[maybe_unused]]`; the three
+  `std::string` helpers in `bridge_kernel32.cpp` that inherited C linkage
+  (`lower_basename`, `extract_exe_target`, `find_lower_str`) were declared
+  `extern "C++"`; `spv_type::members` and `decoder::v8` gained default
+  initializers. `bridge_kernel32.cpp` also lost `g_cv_wake_mu`: it was dead,
+  and the lost-wakeup window is in fact closed by the per-slot lock held
+  across "release the user lock → register as waiter", which the comments now
+  say instead of naming a mutex nothing locked.
+- **`tools/fix-unused-params.py`:** new — reads clang's `-Wunused-parameter`
+  reports on stdin and rewrites exactly the reported parameter-name span to a
+  comment, refusing any file where the column does not land on the expected
+  name. It made the 95 edits in one pass.
+- **`tools/build-test.sh`:** the runtime precompile step now uses
+  `-Wall -Wextra`, so the zero is enforced by the gate, not by hand.
+- **`tests/test_corpus_run.cpp`:** the three vtbl hit counters were sized to
+  each vtbl (50/144/32) while `fill_counting_seq` instantiates the whole index
+  range for every thunk family, so `sc_thunk<49>` indexed `u64[32]` — **206**
+  `-Warray-bounds` reports, a real out-of-bounds write in the harness. All
+  three are sized to the largest vtbl now; the file went 209 → 3 warnings.
+- **`src/trt/bridge_bink.cpp`:** `BinkWait` is real frame pacing instead of a
+  constant "ready". The parsed header gives the period, so the call holds the
+  frame for `FrameRateDiv / FrameRate` seconds (a 30000/1001 movie: 33.4 ms)
+  and `BinkNextFrame` restarts it; `BinkGoto` marks the period elapsed so a
+  seek shows its frame immediately; unpausing restarts the period so the
+  paused wall time does not count as elapsed. A handle with no readable movie,
+  a paused handle, or the last frame still answers 0, so the anti-softlock
+  behaviour is unchanged.
+- **Header fidelity fix:** `BINK::FrameRate`/`FrameRateDiv` were filled with
+  the integer quotient (`30000/1001` → `29`). Real Bink stores the raw pair
+  (the rate is `FrameRate / FrameRateDiv`, 0 meaning 1), so the bridge now
+  stores `30000` and `1001` — the guest reading the struct and the frame
+  period both depend on that.
+- **`src/trt/module_table.cpp`:** `bink2w64.dll!BinkWait` is `TRT_IMPL_REAL`.
+- **`tests/test_middleware_bridges.cpp`:** pins the unrounded fps pair and the
+  four pacing behaviours (stall inside the period, release after it,
+  `BinkNextFrame` restart, pause/unpause).
+- **Measured:** gap worklist **10 → 9** symbols; the only Bink entries left are
+  `BinkGetRealtime` and `BinkGetFrameBuffersInfo`, which need `BINKREALTIME` /
+  `BINKFRAMEBUFFERS` layouts that cannot be verified off-console. Full gate:
+  **69 suites, `RESULT: ALL PASS`, exit 0**.
+
 ## 2026-12-01 — server role, file-backed MF streams, Bink container parse
 
 - **`src/trt/bridge_steam.cpp` + `.h`:** `SteamGameServer_*` is a real second

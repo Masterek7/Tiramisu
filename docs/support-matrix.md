@@ -125,7 +125,7 @@
 | fmod_event_net64.dll | 272 | 272 | 0 | 0 | 0 | 0 | 100.0% |
 | fmodex64.dll | 165 | 165 | 0 | 0 | 0 | 0 | 100.0% |
 | oo2core_6_win64.dll | 66 | 66 | 0 | 0 | 0 | 0 | 100.0% |
-| sekiro.exe | 534 | 531 | 0 | 3 | 0 | 0 | 99.4% |
+| sekiro.exe | 534 | 532 | 0 | 2 | 0 | 0 | 99.6% |
 | steam_api64.dll | 9 | 9 | 0 | 0 | 0 | 0 | 100.0% |
 
 ## Totals
@@ -251,7 +251,7 @@ COVERAGE fmod_event64.dll: imports=221 real=221 recorded=0 named-silent=0 unreso
 COVERAGE fmod_event_net64.dll: imports=272 real=272 recorded=0 named-silent=0 unresolved=0 delay=0
 COVERAGE fmodex64.dll: imports=165 real=165 recorded=0 named-silent=0 unresolved=0 delay=0
 COVERAGE oo2core_6_win64.dll: imports=66 real=66 recorded=0 named-silent=0 unresolved=0 delay=0
-COVERAGE sekiro.exe: imports=534 real=531 recorded=0 named-silent=3 unresolved=0 delay=0
+COVERAGE sekiro.exe: imports=534 real=532 recorded=0 named-silent=2 unresolved=0 delay=0
 COVERAGE steam_api64.dll: imports=9 real=9 recorded=0 named-silent=0 unresolved=0 delay=0
 ```
 

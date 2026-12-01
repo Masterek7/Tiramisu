@@ -483,7 +483,7 @@ static u32 hid_devinst_from_id(const char* id) {
 }
 
 i32 TRT_GUEST_ABI hid_CM_Locate_DevNodeA(u32* devinst, const char* device_id,
-                                          u32 flags) {
+                                          u32 /*flags*/) {
   if (!devinst || !device_id || !device_id[0]) {
     hidlog::line("setupapi: CM_Locate_DevNodeA -> CR_INVALID_DEVINST");
     return 0x0D;  // CR_INVALID_DEVINST
@@ -512,7 +512,7 @@ i32 TRT_GUEST_ABI hid_CM_Get_Parent(u32* parent_devinst, u32 devinst,
 }
 
 i32 TRT_GUEST_ABI hid_CM_Get_Device_IDA(u32 devinst, char* buf, u32 buf_len,
-                                         u32 flags) {
+                                         u32 /*flags*/) {
   if (!buf || buf_len == 0) {
     hidlog::line("setupapi: CM_Get_Device_IDA -> CR_INVALID_BUFFER");
     return 0x03;  // CR_INVALID_BUFFER (closest CR code)

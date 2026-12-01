@@ -1569,8 +1569,8 @@ void* TRT_STDCALL trt_GetDlgItem(void* dlg, int id) {
   return nullptr;
 }
 
-void* TRT_STDCALL trt_SendDlgItemMessageA(void* dlg, int id, u32 msg, u64 wp,
-                                          i64 lp) {
+void* TRT_STDCALL trt_SendDlgItemMessageA(void* dlg, int id, u32 msg, u64 /*wp*/,
+                                          i64 /*lp*/) {
   char line[128];
   snprintf(line, sizeof(line),
            "user32: SendDlgItemMessageA(dlg=%p id=%d msg=0x%x) -> 0 (no "
