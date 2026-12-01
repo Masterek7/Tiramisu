@@ -27,7 +27,8 @@ Entries are appended as work lands; every claim points at a gate or a file.
   comment, refusing any file where the column does not land on the expected
   name. It made the 95 edits in one pass.
 - **`tools/build-test.sh`:** the runtime precompile step now uses
-  `-Wall -Wextra`, so the zero is enforced by the gate, not by hand.
+  `-Wall -Wextra -Werror`, so the zero is enforced by the gate, not by hand;
+  all 101 `src/trt/*.cpp` compile clean under that combination.
 - **`tests/test_corpus_run.cpp`:** the three vtbl hit counters were sized to
   each vtbl (50/144/32) while `fill_counting_seq` instantiates the whole index
   range for every thunk family, so `sc_thunk<49>` indexed `u64[32]` — **206**
