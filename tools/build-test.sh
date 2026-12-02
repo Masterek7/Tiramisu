@@ -1200,3 +1200,13 @@ clang++ -std=c++20 -O2 -Wall -no-pie \
   -o "$out/test_middleware_bridges"
 "$out/test_middleware_bridges"
 
+# --- 60. mscoree shim: managed exits are clean, _CorDllMain answers a
+#         deterministic BOOL (attach FALSE, detach/thread TRUE — it used to
+#         land on a void function, leaving the guest's return value
+#         undefined) and _CorExeMain posts a clean quit. Links module_table
+#         alone so it still runs when a bridge is in flight.
+clang++ -std=c++17 -O2 -Wall -no-pie -Isrc/trt \
+  tests/test_mscoree.cpp src/trt/module_table.cpp src/trt/apiset.cpp \
+  -o "$out/test_mscoree"
+"$out/test_mscoree"
+

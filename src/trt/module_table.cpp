@@ -1090,6 +1090,41 @@ static void TRT_STDCALL mscoree_CorExitProcess(int code) {
   trt_bridge_post_quit(code);
 }
 
+// _CorDllMain(HMODULE, DWORD fdwReason, LPVOID lpReserved) -> BOOL
+//
+// The entry stub of a managed DLL. There is no CLR in the guest, so the
+// assembly's module initializer (.cctor) cannot run: DLL_PROCESS_ATTACH is
+// answered FALSE (the honest "not initialised") with the module named in the
+// log. Detach/thread notifications have no work to fail, so they answer TRUE.
+//
+// The BOOL is the point: this used to land on a void function, so the value the
+// guest read in EAX was whatever the last log call happened to leave there —
+// a managed DLL's load "succeeded" or failed by accident.
+static int TRT_STDCALL mscoree_CorDllMain(void* handle, unsigned long reason,
+                                          void* reserved) {
+  (void)reserved;
+  const bool attach = (reason == 1 /* DLL_PROCESS_ATTACH */);
+  const char* name = nullptr;
+  if (trt_images_by_handle(handle)) name = trt_images_name(handle);
+  char line[320];
+  snprintf(line, sizeof(line),
+           "mscoree: _CorDllMain(%s, reason=%lu) -> %s: managed assembly, "
+           "no CLR in the guest (module initializer not run)",
+           name ? name : "?", reason, attach ? "FALSE" : "TRUE");
+  trt_core_log(line);
+  return attach ? 0 : 1;
+}
+
+// _CorExeMain() — the entry stub of a managed .exe. Reaching it means the
+// image got to the native loader instead of trt_mono_run, which cannot work:
+// its code is IL. Post a clean quit instead of returning into an undefined
+// continuation (the stub is a `jmp [IAT]` with no return path).
+static void TRT_STDCALL mscoree_CorExeMain() {
+  trt_core_log("mscoree: _CorExeMain reached the native loader (managed exe "
+               "was not routed to Mono) -> clean guest quit");
+  trt_bridge_post_quit(0);
+}
+
 static void TRT_STDCALL mscoree_named_fail() {
   trt_core_log("mscoree: managed CLR entry is unavailable on console "
                "(named; no CLR in the AppContainer)");
@@ -1108,8 +1143,8 @@ void trt_modules_register_defaults(void) {
   // posting the guest quit there turns that failure into a clean EXIT.
   static const trt_named_fn k_mscoree_fns[] = {
       {"CorExitProcess", (void*)&mscoree_CorExitProcess},
-      {"_CorExeMain", (void*)&mscoree_named_fail},
-      {"_CorDllMain", (void*)&mscoree_named_fail},
+      {"_CorExeMain", (void*)&mscoree_CorExeMain},
+      {"_CorDllMain", (void*)&mscoree_CorDllMain},
       {"CorBindToRuntimeEx", (void*)&mscoree_named_fail},
   };
   trt_module_register("mscoree.dll", TRT_ROUTE_BUILTIN, k_mscoree_fns,

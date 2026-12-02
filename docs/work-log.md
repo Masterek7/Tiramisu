@@ -2,6 +2,48 @@
 
 Entries are appended as work lands; every claim points at a gate or a file.
 
+## 2026-12-01 — mscoree: a managed DLL's BOOL is now answered, not undefined
+
+- **The defect.** `mscoree!_CorDllMain` and `_CorExeMain` were bound to one
+  `void` shim (`mscoree_named_fail`), but the guest reads a BOOL back from both
+  (`BOOL _CorDllMain(HMODULE, DWORD, LPVOID)`). Through the x86 trampoline the
+  value is the callee's return register (`x86_call_fn` in
+  `src/trt/x86_bridge.cpp` types every bridge as returning `uint64_t`), so
+  whichever DLL/EXE import sat on that trap got whatever the last log call left
+  in RAX: a managed DLL's load "succeeded" or failed by accident. Measured on
+  the corpus: `PE32 bind mscoree.dll!_CorDllMain -> f0000000 (trap)` in every
+  one of the 61 managed images (`tests/out/corpus-report.md`).
+- **The fix** (`src/trt/module_table.cpp`). `_CorDllMain` is a real BOOL
+  function: FALSE for `DLL_PROCESS_ATTACH` (there is no CLR inside the guest, so
+  the assembly's module initializer never runs — that is the honest answer) and
+  TRUE for detach/thread notifications, which have no work to fail. It names the
+  module in the log through `trt_images_by_handle`/`trt_images_name` so the
+  managed dependency is identifiable. `_CorExeMain` logs that the managed exe
+  reached the native loader instead of `trt_mono_run` and posts a clean guest
+  quit rather than returning into a `jmp [IAT]` stub with no return path.
+- **The gate was dead.** `tools/mscoree-test.sh` no longer linked: `module_table.cpp`
+  had grown four dependencies the test had no stubs for
+  (`trt_runtime_find_dll`, `trt_vfs_resolve_utf16`, `trt_vfs_stat`,
+  `trt_dynamic_synthesize_api`) plus the two new image lookups. Stubs added, the
+  test now asserts the BOOL for attach/detach/thread-attach and that
+  `_CorExeMain` posts quit(0), and the suite is wired into `tools/build-test.sh`
+  as suite 60 (it was an orphan script that nothing ran).
+- **Measured, then declined: mixed-mode routing.** The host sends *any* image
+  with a COM descriptor to Mono (`trt_pe_is_managed` checks directory 14 only),
+  which would be wrong for a C++/CLI mixed-mode exe — Mono cannot load one, but
+  the native loader could. A scan of every managed image in `corpus-local/`
+  found **61/61 IL-only** (`COMIMAGE_FLAGS & 1`), so there is no title here that
+  the change would help. Recorded instead of guessed.
+- **Still named:** `mscoree.dll!_CorDllMain` (61) — the bind is deterministic
+  now, but initialising a `.NET Framework` assembly inside a native guest needs
+  a CLR, not a shim. Managed *exes* already run under Mono.
+- **Verification:** `tools/build-test.sh` → exit 0, 70 suites, no failures, new
+  `tests/test_mscoree` green (`/tmp/tiramisu-gate12.log`); `tools/sanitize-gate.sh`
+  — 34 suites sanitizer-clean, `SANITIZE-GATE: ALL CLEAN`, exit 0
+  (`/tmp/tiramisu-sanitize7.log`);
+  `docs/04-support-roadmap.md` W6 and `docs/known-issues.md` corrected — both
+  still described mscoree as an unmanaged STUB.
+
 ## 2026-12-01 — sanitizer gate runs for the first time; three real UB/overflow bugs fixed
 
 - **`tools/sanitize-gate.sh` could not build the runtime, so its result had

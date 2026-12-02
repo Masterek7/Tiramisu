@@ -146,7 +146,15 @@ land here.
 
 ### W6 — platform/lifecycle surfaces (small, frequent)
 
-- `mscoree.dll` (.NET Framework games, not Mono) — currently STUB.
+- `mscoree.dll` (.NET Framework games, not Mono) — BUILTIN, not a STUB:
+  `CorExitProcess` posts the guest's clean quit, `_CorDllMain` answers a
+  deterministic BOOL (FALSE on `DLL_PROCESS_ATTACH`) and names the managed
+  module, `_CorExeMain` posts a clean quit instead of returning into an IL
+  stub. What is *still* missing is a CLR for `.NET Framework` assemblies
+  loaded as DLLs — Mono runs the managed *exe* (`trt_mono_run`), it cannot
+  initialise an assembly inside a native process. Measured: all 61 managed
+  corpus images are IL-only, so none of them is a mixed-mode (C++/CLI) case
+  that the native loader could run instead.
 - DirectStorage streaming for Unity 6 titles. Check which source, compression,
   and destination types the game requests. Verify uncompressed reads on Xbox,
   then add verified compression and texture destinations where the game needs

@@ -44,7 +44,7 @@ not a guess. Rows are removed only when verified fixed on-device or in the gate.
 - **Cuphead D3D11 `ResizeTarget(0, 0)` & sRGB blit fixes (`src/trt/bridge_d3d.cpp`, `src/host/swapchain.cpp`)** — `IDXGISwapChain::ResizeTarget` with zero dimensions no longer collapses the guest HWND to `0x0` (which caused Unity 5.6 to clamp to `320x240` with a `0x0` client rect), and `blit_texture_to_backbuffer` now preserves sRGB gamma via an sRGB RTV view on UNORM CoreWindow buffers. Pending on-console re-proof on Xbox Series S.
 - **Oodle (oo2core_6_win64.dll)** — stubs return -1; games fall back to standard decompression.
 - **Geo/locale (GetGeoInfoW, GetUserGeoID)** — honest stubs returning 0.
-- **Auto-compat scanner** (`tools/auto-compat.py`) — scans PE32+ (PE32 is refused); reports per-DLL API coverage.
+- **Managed (.NET) DLLs still cannot be initialised; the answer is now deterministic.** `src/trt/module_table.cpp` binds `mscoree!_CorDllMain` to a real BOOL-returning shim: FALSE for `DLL_PROCESS_ATTACH` (no CLR inside the guest, so the assembly's module initializer never runs), TRUE for detach/thread notifications, with the module named in the log. `_CorExeMain` posts a clean quit instead of returning into its IL stub. Both used to land on a `void` function, so the value the guest read was whatever the previous log call left in the return register — a managed DLL load "succeeded" or failed by accident across the 61 managed corpus images. A real CLR for managed *DLLs* is still absent; managed *exes* run under Mono (`trt_mono_run`).
 
 ## Desktop applications
 
