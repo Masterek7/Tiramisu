@@ -364,7 +364,6 @@ int main() {
         x86_mem_write32(&ctx, ctx.regs.esp + 12, 0x40);
         x86_mem_write32(&ctx, ctx.regs.esp + 16, 0x00062100);
         nargs = 0; cdecl_call = 0;
-        uint32_t old_prot = 0;
         r = x86_dispatch_import(&ctx, -1, "kernel32", "VirtualProtect",
                                 &nargs, &cdecl_call);
         CHECK(r == 1, "VirtualProtect reports success");

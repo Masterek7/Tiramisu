@@ -42,7 +42,10 @@ constexpr u32 TRT_GDI_OBJ_REGION = 4;
 constexpr u32 TRT_GDI_OBJ_BITMAP = 5;
 constexpr u32 TRT_GDI_OBJ_PALETTE = 6;
 
-constexpr u32 LF_BYTES = 96;
+// LOGFONTW is 28 fixed bytes + lfFaceName[32] * 2 bytes = 92. The old 96
+// read four bytes past the caller's struct (ASan stack-buffer-overflow in
+// CreateFontIndirectW) and made GetObjectW report a size nobody allocated.
+constexpr u32 LF_BYTES = 92;
 
 struct gdi_obj {
   u32 type;

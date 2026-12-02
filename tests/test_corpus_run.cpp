@@ -1590,7 +1590,6 @@ static void patch_unitymain2_probe(trt_image* exe, trt_image* up) {
 // img/name come from the caller; all bridge state (mounts, env store, cwd,
 // heap, message ring) is INHERITED as-is. Returns the guest exit code.
 struct boot_img_ref { void* base; unsigned long long entry_rva; };
-static boot_img_ref g_boot_img;      // captured for the spawn hook's child
 static char g_boot_name[128];
 
 static int boot_run_entry(void* img_v, const char* name) {
@@ -1611,7 +1610,6 @@ static int boot_run_entry(void* img_v, const char* name) {
   pthread_t wd;
   pthread_create(&wd, nullptr, &watchdog_fn, nullptr);
 
-  int rc = 0;
   if (setjmp(g_boot.back) == 0) {
     void* entry = img->base + img->entry_rva;
     printf("  boot: executing EXE entry at image+0x%llx as WinMain(hinst=%p,0,0,0)%s\n",

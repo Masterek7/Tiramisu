@@ -1133,7 +1133,7 @@ void trt_vfs_resolve_case_insensitive(char* path, size_t cap) {
     struct stat cst{};
     if (stat(candidate, &cst) == 0) {
       // Exact exists; append as-is.
-      if (resolved[strlen(resolved)-1] != '/')
+      if (!resolved[0] || resolved[strlen(resolved)-1] != '/')
         strncat(resolved, "/", sizeof(resolved) - strlen(resolved) - 1);
       strncat(resolved, component, sizeof(resolved) - strlen(resolved) - 1);
       i = j;
@@ -1148,7 +1148,7 @@ void trt_vfs_resolve_case_insensitive(char* path, size_t cap) {
       while ((ent = readdir(dir)) != nullptr) {
         if (strcasecmp(ent->d_name, component) == 0) {
           // Found case-insensitive match.
-          if (resolved[strlen(resolved)-1] != '/' && resolved[0] && resolved[strlen(resolved)-1] != ':')
+          if (resolved[0] && resolved[strlen(resolved)-1] != '/' && resolved[strlen(resolved)-1] != ':')
             strncat(resolved, "/", sizeof(resolved) - strlen(resolved) - 1);
           else if (resolved[0] && resolved[strlen(resolved)-1] == ':')
             strncat(resolved, "/", sizeof(resolved) - strlen(resolved) - 1);
@@ -1162,7 +1162,7 @@ void trt_vfs_resolve_case_insensitive(char* path, size_t cap) {
     if (!found) {
       // Component doesn't exist with any casing; keep original and stop.
       // Append remaining path as-is.
-      if (resolved[strlen(resolved)-1] != '/' && resolved[0] && resolved[strlen(resolved)-1] != ':')
+      if (resolved[0] && resolved[strlen(resolved)-1] != '/' && resolved[strlen(resolved)-1] != ':')
         strncat(resolved, "/", sizeof(resolved) - strlen(resolved) - 1);
       strncat(resolved, buf + i, sizeof(resolved) - strlen(resolved) - 1);
       break;

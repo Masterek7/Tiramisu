@@ -743,7 +743,6 @@ void dry_thunks(const u8* file, size_t size, const trt_section_header* secs,
     size_t sib_size = 0;
     u8* sib = find_game_sibling(dll_name, sib_path, sizeof(sib_path), &sib_size);
     if (sib) {
-      const u8* sib_sec = nullptr;
       u32 sib_nsec = 0;
       const trt_section_header* sib_secs = nullptr;
       if (rd16b(sib) == 0x5A4D &&

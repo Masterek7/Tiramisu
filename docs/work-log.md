@@ -2,6 +2,44 @@
 
 Entries are appended as work lands; every claim points at a gate or a file.
 
+## 2026-12-01 — sanitizer gate runs for the first time; three real UB/overflow bugs fixed
+
+- **`tools/sanitize-gate.sh` could not build the runtime, so its result had
+  never been recorded.** Three defects: the precompile never passed
+  `-Ithird_party/mono/usr/include/mono-2.0` (so `mono_host.cpp` failed on
+  `<mono/jit/jit.h>`), the archive never included `vendor_dr_mp3.c` (link
+  failed on `drmp3_*`), and the clean-suite counter was written `++ran`, which
+  bash runs as a command (`++ran: command not found`) so every green run ended
+  with `suites sanitizer-clean: 0`. The drive_c setup line also bound its
+  `mkdir` to the `&&` list unconditionally. All four are fixed.
+- **`src/trt/bridge_gdi.cpp` — real stack-buffer-overflow.** `LF_BYTES` was
+  96, but `LOGFONTW` is 92 (28 fixed bytes + `lfFaceName[32]` × 2).
+  `CreateFontIndirectW` therefore read four bytes past the caller's struct
+  (ASan `stack-buffer-overflow` in `test_gdi`, `READ of size 96`), and
+  `GetObjectW` reported a 96-byte object for a 92-byte struct. The constant is
+  now 92.
+- **`src/trt/vfs.cpp` — out-of-bounds index in the case-canonicaliser.** It
+  compared `resolved[strlen(resolved)-1]` without checking the buffer was
+  non-empty, so an empty `resolved` indexed `resolved[SIZE_MAX]` (UBSan:
+  "index 18446744073709551615 out of bounds for type 'char[1024]'" in
+  `test_ntdll` / `test_kernel32b`). Each of the three sites now guards
+  `resolved[0]` first.
+- **`src/trt/bridge_ktmw32.cpp` — 64-bit shift by 64 and a wrong GUID map.**
+  `GetTransactionId` packed Data4 starting at `hi >> 16` and looped 8 bytes, so
+  the last one shifted a `u64` by 64 (UBSan, `test_kernel32b`); Data3 also read
+  from `hi` while Data4 lost its low half. The 128-bit id is now mapped in
+  order: Data1/Data2/Data3 from `lo`, Data4 from `hi`.
+- **Test sources (`tests/*.cpp`):** cleared the remaining `-Wall` warnings —
+  `test_pe_loader.cpp` (volatile increment, stepped with assignment instead),
+  `test_x86_exec.cpp` (`old_prot`), `test_corpus.cpp` (`sib_sec`),
+  `test_corpus_run.cpp` (`g_boot_img`, `rc`), `test_img.cpp` (`be32` marked
+  `[[maybe_unused]]`), `test_wave1.cpp` (`PsGetSet_t`), and `test_res.cpp`
+  (`calls` is now asserted: the enumerator must call back once per name).
+- **Verification:** `tools/sanitize-gate.sh` — 34 suites sanitizer-clean, 3
+  skipped (guest PE not built here), `SANITIZE-GATE: ALL CLEAN`, exit 0
+  (`/tmp/tiramisu-sanitize6.log`). Plain gate `tools/build-test.sh` — 69 suites,
+  `RESULT: ALL PASS`, exit 0 (`/tmp/tiramisu-gate11.log`).
+
 ## 2026-12-01 — universal mod manager, real source-reader audio, ABI baseline emptied
 
 - **Universal per-game mod manager (`src/host/mod_manager.{h,cpp}`,

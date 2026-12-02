@@ -1123,7 +1123,6 @@ int main() {
     using WerSet_t = i32(TRT_GUEST_ABI*)(u32);
     using WerGet_t = i32(TRT_GUEST_ABI*)(void*, u32*);
     using PsCreate_t = i32(TRT_GUEST_ABI*)(const void*, void**);
-    using PsGetSet_t = i32(TRT_GUEST_ABI*)(void*, const void*, void*);
     using UenvDir_t = int(TRT_GUEST_ABI*)(void*, u16*, u32*);
     using WtsQ_t = int(TRT_GUEST_ABI*)(void*, u32, u32, void**, u32*);
     using WtsFree_t = void(TRT_GUEST_ABI*)(void*);

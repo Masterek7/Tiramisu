@@ -192,6 +192,7 @@ int main(int argc, char** argv) {
     CHECK(rc == 1, "EnumResourceNamesW(RT_RCDATA) enumerated");
     CHECK(seen_101, "EnumResourceNamesW saw id 101");
     CHECK(seen_payload, "EnumResourceNamesW saw \"PAYLOAD\"");
+    CHECK(calls >= 2, "EnumResourceNamesW called back once per RT_RCDATA name");
   }
 
   // ---- 11. FreeResource/UnlockResource succeed ----

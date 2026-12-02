@@ -160,6 +160,13 @@ not a guess. Rows are removed only when verified fixed on-device or in the gate.
 ## Host / tooling
 
 - **VCLibs dependency path (Windows) unverified** in `console.py install`.
+- **Sanitizer gate coverage** — `tools/sanitize-gate.sh` now builds and runs; 34
+  suites are ASan/UBSan-clean on this tree. `test_libload`, `test_guest_eh` and
+  `test_stage5` are skipped because their guest PEs are not built by the
+  default gate, so those three paths are still only covered by the plain gate.
+- **Four `test_d3d.cpp` fixtures** still use C99 array designators for the fake
+  COM vtables (`-Wc99-designator`). They are vtable slot maps, not runtime
+  behaviour, and are the only remaining warning in the test sources.
 - **Crash reporting** — local crash bundles implemented and gated (`crash_report_write`, dashboard bundle export); network POST is plan-only until a maintainer endpoint is set up (see `docs/crash-reporting-plan.md`).
 
 ## Honesty contract

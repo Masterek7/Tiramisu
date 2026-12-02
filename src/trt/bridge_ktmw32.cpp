@@ -156,10 +156,14 @@ int TRT_STDCALL trt_GetTransactionId(void* handle, void* guid_out) {
     u8* g = (u8*)guid_out;
     const u64 lo = g_tx[i].id_lo;
     const u64 hi = g_tx[i].id_hi;
+    // The 128-bit UOW is lo (bytes 0-7) followed by hi (bytes 8-15): Data1
+    // takes lo bits 0-31, Data2 bits 32-47, Data3 bits 48-63, and Data4 is
+    // exactly hi. (The old mapping started Data4 at hi bit 16, which shifted
+    // a u64 by 64 on the last byte - UBSan caught it.)
     for (int b = 0; b < 4; ++b) g[b] = (u8)(lo >> (8 * b));
     for (int b = 0; b < 2; ++b) g[4 + b] = (u8)(lo >> (32 + 8 * b));
-    for (int b = 0; b < 2; ++b) g[6 + b] = (u8)(hi >> (8 * b));
-    for (int b = 0; b < 8; ++b) g[8 + b] = (u8)(hi >> (16 + 8 * b));
+    for (int b = 0; b < 2; ++b) g[6 + b] = (u8)(lo >> (48 + 8 * b));
+    for (int b = 0; b < 8; ++b) g[8 + b] = (u8)(hi >> (8 * b));
   }
   return 1;
 }

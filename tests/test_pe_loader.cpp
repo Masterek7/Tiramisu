@@ -161,7 +161,9 @@ u32 expected_checksum(u32 build, u64 a, u64 b) {
   u32 x = build ^ 0x1DEAu;
   x += (u32)(a & 0xF) + (u32)(b & 0xF);
   x += 5u;
-  for (volatile int i = 0; i < 16; ++i) x = x * 16777619u + 1u;
+  // volatile keeps the compiler from folding the loop away; incrementing a
+  // volatile is deprecated in C++20, so step it with a plain assignment.
+  for (volatile int i = 0; i < 16; i = i + 1) x = x * 16777619u + 1u;
   return x;
 }
 
