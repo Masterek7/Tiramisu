@@ -545,10 +545,15 @@ inline void hk_read_pixels(u32 fbo, int x, int y, int w, int h, void* out_rgba8,
   td.MiscFlags = 0;
   ID3D11Texture2D* stg = nullptr;
   if (SUCCEEDED(g_glrt.dev->CreateTexture2D(&td, nullptr, &stg))) {
-    int sy = std::max(0, (int)g_glrt.height - (y + h));
-    D3D11_BOX box{(UINT)std::max(0, x), (UINT)sy, 0,
-                  (UINT)std::max(1, x + w), (UINT)std::max(1, sy + h), 1};
-    g_glrt.ctx->CopySubresourceRegion(stg, 0, 0, 0, 0, src_tex, 0, &box);
+    int sy = std::max(0, (int)td.Height - (y + h));
+    UINT bx0 = (UINT)std::max(0, x);
+    UINT by0 = (UINT)sy;
+    UINT bx1 = (UINT)std::min<int>((int)td.Width, (int)bx0 + w);
+    UINT by1 = (UINT)std::min<int>((int)td.Height, (int)by0 + h);
+    if (bx1 > bx0 && by1 > by0) {
+      D3D11_BOX box{bx0, by0, 0, bx1, by1, 1};
+      g_glrt.ctx->CopySubresourceRegion(stg, 0, 0, 0, 0, src_tex, 0, &box);
+    }
     D3D11_MAPPED_SUBRESOURCE mr{};
     if (SUCCEEDED(g_glrt.ctx->Map(stg, 0, D3D11_MAP_READ, 0, &mr))) {
       for (int row = 0; row < h; ++row) {

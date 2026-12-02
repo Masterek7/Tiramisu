@@ -1485,6 +1485,24 @@ int main() {
               pThemed && pThemed() == 0 && pTrust && pTrust(nullptr, nullptr, nullptr) == (i32)0x800B0100u,
           "Wave 6F: User32 DPI/Pointer, SteamAPI_InitFlat, Vulkan/uxtheme/wintrust bridges");
 
+    using SetThreadDpi_t = void*(TRT_STDCALL*)(void*);
+    using ValidDpi_t = int(TRT_STDCALL*)(void*);
+    using GetAwrDpi_t = int(TRT_STDCALL*)(void*);
+    using MtaInc_t = i32(TRT_GUEST_ABI*)(void**);
+    auto pSetTDpi = (SetThreadDpi_t)kfn("user32.dll", "SetThreadDpiAwarenessContext");
+    auto pValDpi  = (ValidDpi_t)kfn("user32.dll", "IsValidDpiAwarenessContext");
+    auto pAwrDpi  = (GetAwrDpi_t)kfn("user32.dll", "GetAwarenessFromDpiAwarenessContext");
+    auto pMtaInc  = (MtaInc_t)kfn("combase.dll", "CoIncrementMTAUsage");
+    void* mta_cookie = nullptr;
+    void* prev_dpi = pSetTDpi ? pSetTDpi((void*)(intptr_t)-3) : nullptr;
+    CHECK(pSetTDpi && pValDpi && pAwrDpi && pMtaInc &&
+              pValDpi((void*)(intptr_t)-4) == 1 && pValDpi(nullptr) == 0 &&
+              prev_dpi == (void*)(intptr_t)-4 &&
+              pAwrDpi((void*)(intptr_t)-3) == 2 &&
+              pSetTDpi(prev_dpi) == (void*)(intptr_t)-3 &&
+              pMtaInc(&mta_cookie) == 0 && mta_cookie != nullptr,
+          "Thread DPI awareness context & combase CoIncrementMTAUsage work cleanly");
+
     // 8. msvcrt swprintf / sscanf / math / _waccess / _wstat64
     using Swprintf_t = i32(TRT_GUEST_ABI*)(u16*, u64, const u16*, ...);
     using Sscanf_t   = i32(TRT_GUEST_ABI*)(const char*, const char*, ...);

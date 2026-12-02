@@ -900,7 +900,8 @@ glsl_compiler::expr_out glsl_compiler::parse_primary() {
 }
 
 glsl_compiler::expr_out glsl_compiler::parse_postfix() {
-  // Check type constructor call: vec4(...), mat4(...), etc.
+  expr_out e;
+  // Check function / type constructor call: vec4(...), mat4(...), texture2D(...), etc.
   if (cur().type == TK_IDENT && peek().text == "(") {
     glsl_val_kind tk = parse_glsl_type(cur().text);
     std::string raw_fn = next().text;
@@ -908,8 +909,11 @@ glsl_compiler::expr_out glsl_compiler::parse_postfix() {
     std::vector<expr_out> args;
     if (!at(")")) {
       for (;;) {
+        size_t before = pos;
         args.push_back(parse_assign());
-        if (!match(",")) break;
+        if (match(",")) continue;
+        if (at(")") || cur().type == TK_EOF) break;
+        if (pos == before) { next(); break; }
       }
     }
     match(")");
@@ -920,44 +924,54 @@ glsl_compiler::expr_out glsl_compiler::parse_postfix() {
         out += args[i].s;
       }
       out += ")";
-      return {out, tk};
+      e = {out, tk};
+    } else if (raw_fn == "ftransform" && args.empty()) {
+      compat_mvp = true;
+      compat_vtx = true;
+      e = {"mul(gl_ModelViewProjectionMatrix, _in.gl_Vertex)", GLSL_T_VEC4};
+    } else {
+      std::string tx = rewrite_tex_call(raw_fn, args);
+      if (!tx.empty()) {
+        e = {tx, GLSL_T_VEC4};
+      } else {
+        std::string mf = map_builtin_fn(raw_fn, args);
+        if (!mf.empty()) raw_fn = mf;
+        else if (raw_fn == "mod" && args.size() == 2) {
+          e = {"_gl_mod(" + args[0].s + ", " + args[1].s + ")", args[0].kind};
+        } else if (raw_fn == "greaterThan" && args.size() == 2) {
+          e = {"((" + args[0].s + ") > (" + args[1].s + "))", GLSL_T_BVEC4};
+        } else if (raw_fn == "lessThan" && args.size() == 2) {
+          e = {"((" + args[0].s + ") < (" + args[1].s + "))", GLSL_T_BVEC4};
+        } else if (raw_fn == "greaterThanEqual" && args.size() == 2) {
+          e = {"((" + args[0].s + ") >= (" + args[1].s + "))", GLSL_T_BVEC4};
+        } else if (raw_fn == "lessThanEqual" && args.size() == 2) {
+          e = {"((" + args[0].s + ") <= (" + args[1].s + "))", GLSL_T_BVEC4};
+        } else if (raw_fn == "equal" && args.size() == 2) {
+          e = {"((" + args[0].s + ") == (" + args[1].s + "))", GLSL_T_BVEC4};
+        } else if (raw_fn == "notEqual" && args.size() == 2) {
+          e = {"((" + args[0].s + ") != (" + args[1].s + "))", GLSL_T_BVEC4};
+        } else if (raw_fn == "not" && args.size() == 1) {
+          e = {"(!(" + args[0].s + "))", args[0].kind};
+        } else if (raw_fn == "inverse" && args.size() == 1) {
+          e = {"transpose(" + args[0].s + ")", args[0].kind};
+        }
+        if (e.s.empty()) {
+          glsl_val_kind rk = args.empty() ? GLSL_T_FLOAT : args[0].kind;
+          auto st = sym_types.find(raw_fn);
+          if (st != sym_types.end()) rk = st->second;
+          std::string out = raw_fn + "(";
+          for (size_t i = 0; i < args.size(); ++i) {
+            if (i) out += ", ";
+            out += args[i].s;
+          }
+          out += ")";
+          e = {out, rk};
+        }
+      }
     }
-    std::string tx = rewrite_tex_call(raw_fn, args);
-    if (!tx.empty()) return {tx, GLSL_T_VEC4};
-    std::string mf = map_builtin_fn(raw_fn, args);
-    if (!mf.empty()) raw_fn = mf;
-    else if (raw_fn == "mod" && args.size() == 2) {
-      return {"_gl_mod(" + args[0].s + ", " + args[1].s + ")", args[0].kind};
-    } else if (raw_fn == "greaterThan" && args.size() == 2) {
-      return {"((" + args[0].s + ") > (" + args[1].s + "))", GLSL_T_BVEC4};
-    } else if (raw_fn == "lessThan" && args.size() == 2) {
-      return {"((" + args[0].s + ") < (" + args[1].s + "))", GLSL_T_BVEC4};
-    } else if (raw_fn == "greaterThanEqual" && args.size() == 2) {
-      return {"((" + args[0].s + ") >= (" + args[1].s + "))", GLSL_T_BVEC4};
-    } else if (raw_fn == "lessThanEqual" && args.size() == 2) {
-      return {"((" + args[0].s + ") <= (" + args[1].s + "))", GLSL_T_BVEC4};
-    } else if (raw_fn == "equal" && args.size() == 2) {
-      return {"((" + args[0].s + ") == (" + args[1].s + "))", GLSL_T_BVEC4};
-    } else if (raw_fn == "notEqual" && args.size() == 2) {
-      return {"((" + args[0].s + ") != (" + args[1].s + "))", GLSL_T_BVEC4};
-    } else if (raw_fn == "not" && args.size() == 1) {
-      return {"(!(" + args[0].s + "))", args[0].kind};
-    } else if (raw_fn == "inverse" && args.size() == 1) {
-      return {"transpose(" + args[0].s + ")", args[0].kind};
-    }
-    glsl_val_kind rk = args.empty() ? GLSL_T_FLOAT : args[0].kind;
-    auto st = sym_types.find(raw_fn);
-    if (st != sym_types.end()) rk = st->second;
-    std::string out = raw_fn + "(";
-    for (size_t i = 0; i < args.size(); ++i) {
-      if (i) out += ", ";
-      out += args[i].s;
-    }
-    out += ")";
-    return {out, rk};
+  } else {
+    e = parse_primary();
   }
-
-  expr_out e = parse_primary();
   for (;;) {
     if (match(".")) {
       std::string fld = next().text;
@@ -1275,7 +1289,11 @@ std::string glsl_compiler::parse_stmt(const std::string& ind) {
   }
 
   expr_out e = parse_expr();
-  match(";");
+  if (!match(";") && e.s.empty() && cur().type != TK_EOF && !at("}")) {
+    token bad = next();
+    if (res.log.empty()) res.log = "unexpected token in statement: " + bad.text;
+    return ind + ";\n";
+  }
   return ind + e.s + ";\n";
 }
 
@@ -1283,7 +1301,13 @@ std::string glsl_compiler::parse_block(const std::string& ind) {
   match("{");
   std::string out = ind + "{\n";
   while (cur().type != TK_EOF && !at("}")) {
+    size_t before = pos;
     out += parse_stmt(ind + "  ");
+    if (pos == before) {
+      token bad = next();
+      if (res.log.empty()) res.log = "parser stall in block at token: " + bad.text;
+      break;
+    }
   }
   match("}");
   out += ind + "}\n";
@@ -1292,6 +1316,7 @@ std::string glsl_compiler::parse_block(const std::string& ind) {
 
 bool glsl_compiler::parse_top_level() {
   while (cur().type != TK_EOF) {
+    size_t top_before = pos;
     // Parse layout(...) qualifier if present
     int explicit_loc = -1;
     int explicit_binding = -1;
@@ -1554,6 +1579,7 @@ bool glsl_compiler::parse_top_level() {
       if (!match(",")) break;
     }
     match(";");
+    if (pos == top_before) next();
   }
   return true;
 }
@@ -1605,9 +1631,11 @@ float2x2 _m2(float a,float b,float c,float d) { return float2x2(a,c, b,d); }
 float3x3 _m3(float s) { return float3x3(s,0,0, 0,s,0, 0,0,s); }
 float3x3 _m3(float4x4 m) { return (float3x3)m; }
 float3x3 _m3(float3 c0, float3 c1, float3 c2) { return float3x3(c0.x,c1.x,c2.x, c0.y,c1.y,c2.y, c0.z,c1.z,c2.z); }
+float3x3 _m3(float a0,float a1,float a2, float b0,float b1,float b2, float c0,float c1,float c2) { return float3x3(a0,b0,c0, a1,b1,c1, a2,b2,c2); }
 float4x4 _m4(float s) { return float4x4(s,0,0,0, 0,s,0,0, 0,0,s,0, 0,0,0,s); }
 float4x4 _m4(float3x3 m) { return float4x4(m[0].x,m[0].y,m[0].z,0, m[1].x,m[1].y,m[1].z,0, m[2].x,m[2].y,m[2].z,0, 0,0,0,1); }
 float4x4 _m4(float4 c0,float4 c1,float4 c2,float4 c3) { return float4x4(c0.x,c1.x,c2.x,c3.x, c0.y,c1.y,c2.y,c3.y, c0.z,c1.z,c2.z,c3.z, c0.w,c1.w,c2.w,c3.w); }
+float4x4 _m4(float a0,float a1,float a2,float a3, float b0,float b1,float b2,float b3, float c0,float c1,float c2,float c3, float d0,float d1,float d2,float d3) { return float4x4(a0,b0,c0,d0, a1,b1,c1,d1, a2,b2,c2,d2, a3,b3,c3,d3); }
 float _gl_mod(float x, float y) { return x - y * floor(x / y); }
 float2 _gl_mod(float2 x, float2 y) { return x - y * floor(x / y); }
 float3 _gl_mod(float3 x, float3 y) { return x - y * floor(x / y); }

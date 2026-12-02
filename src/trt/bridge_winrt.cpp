@@ -308,10 +308,44 @@ i32 TRT_GUEST_ABI wrt_RoGetBufferMarshaler(void** bufferMarshaler) {
 
 i32 TRT_GUEST_ABI dw_DWriteCreateFactory(u32 factoryType, const void* iid,
                                          void** factory) {
-  (void)factoryType; (void)iid;
   if (factory) *factory = nullptr;
-  log_line("dwrite: DWriteCreateFactory -> E_NOINTERFACE (no DirectWrite on console)");
+#if defined(_WIN32)
+  // On console UWP, host OS dwrite.dll exists (src/host/main.cpp links it).
+  // Forward to the real DirectWrite factory so Qt 6 / Chromium get real font metrics.
+  using dwrite_fn_t = i32(__stdcall*)(u32, const void*, void**);
+  static dwrite_fn_t s_real = nullptr;
+  static bool s_probed = false;
+  if (!s_probed) {
+    s_probed = true;
+    HMODULE hm = GetModuleHandleW(L"dwrite.dll");
+    if (!hm) hm = LoadLibraryW(L"dwrite.dll");
+    if (hm) s_real = (dwrite_fn_t)GetProcAddress(hm, "DWriteCreateFactory");
+  }
+  if (s_real) {
+    const i32 hr = s_real(factoryType, iid, factory);
+    char msg[128];
+    snprintf(msg, sizeof(msg),
+             "dwrite: DWriteCreateFactory(host OS) -> hr=0x%08x ptr=%p",
+             (unsigned)hr, factory ? *factory : nullptr);
+    log_line(msg);
+    return hr;
+  }
+#endif
+  (void)factoryType; (void)iid;
+  log_line("dwrite: DWriteCreateFactory -> E_NOINTERFACE (no DirectWrite offline)");
   return E_NOINTERFACE_;
+}
+
+static std::atomic<u32> g_mta_cookie_seq{1};
+i32 TRT_GUEST_ABI wrt_CoIncrementMTAUsage(void** cookie) {
+  if (!cookie) return (i32)0x80004003u;  // E_POINTER
+  const u32 seq = g_mta_cookie_seq.fetch_add(1, std::memory_order_relaxed);
+  *cookie = (void*)(uintptr_t)(0x4D540000u | (seq & 0xFFFFu));
+  return 0;  // S_OK
+}
+i32 TRT_GUEST_ABI wrt_CoDecrementMTAUsage(void* cookie) {
+  (void)cookie;
+  return 0;  // S_OK
 }
 
 // ============================================================================
@@ -2221,6 +2255,8 @@ int trt_bridge_register_winrt(void) {
       {"CoCreateGuid", (void*)&ole_CoCreateGuid},
       {"StringFromGUID2", (void*)&ole_StringFromGUID2},
       {"CoFreeUnusedLibraries", (void*)&ole_CoFreeUnusedLibraries},
+      {"CoIncrementMTAUsage", (void*)&wrt_CoIncrementMTAUsage},
+      {"CoDecrementMTAUsage", (void*)&wrt_CoDecrementMTAUsage},
   };
   constexpr int n_combase = (int)(sizeof(k_combase) / sizeof(k_combase[0]));
   trt_module_register("combase.dll", TRT_ROUTE_BUILTIN, k_combase, n_combase);

@@ -399,8 +399,10 @@ int main(int argc, char** argv) {
   CHECK(fcnm != nullptr, "SetFileCompletionNotificationModes registered in kernel32.dll");
   CHECK(trt_resolve_module(nullptr, "xinput1_4.dll", "XInputGetStateEx", 0) != nullptr &&
             trt_resolve_module(nullptr, "xinput1_3.dll", "#100", 0) != nullptr &&
-            trt_resolve_module(nullptr, "xinput1_4.dll", "#101", 0) != nullptr,
-        "XInputGetStateEx + #100/#101 registered in xinput");
+            trt_resolve_module(nullptr, "xinput1_4.dll", "#101", 0) != nullptr &&
+            trt_resolve_module(nullptr, "xinput1_4.dll", "#108", 0) != nullptr &&
+            trt_resolve_module(nullptr, "xinput1_4.dll", "XInputGetBaseBusInformation", 0) != nullptr,
+        "XInputGetStateEx + #100/#101/#108 registered in xinput");
 
   if (qsys) {
     u8 sbi[64]{};

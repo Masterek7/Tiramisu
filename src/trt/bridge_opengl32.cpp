@@ -290,6 +290,8 @@ static const char* k_gl_exts[] = {
     "GL_ARB_pixel_buffer_object",
     "GL_ARB_map_buffer_range",
     "GL_ARB_sync",
+    "GL_ARB_timer_query",
+    "GL_EXT_timer_query",
     "GL_ARB_framebuffer_sRGB",
     "GL_EXT_texture_compression_s3tc",
     "GL_EXT_texture_filter_anisotropic",
@@ -3125,7 +3127,9 @@ u32 TRT_GUEST_ABI trt_glCreateProgram(void) {
   std::lock_guard<std::mutex> lk(g_gl_mu);
   wgl_ctx* c = cur_ctx();
   if (!c) return 0;
-  u32 id = c->share->next_prog++;
+  // Share object ID namespace with shaders so GL_ARB_shader_objects queries
+  // (glGetObjectParameterivARB/glGetInfoLogARB/glDeleteObjectARB) never collide.
+  u32 id = c->share->next_sh++;
   c->share->progs[id].alive = true;
   return id;
 }
@@ -3256,6 +3260,25 @@ void TRT_GUEST_ABI trt_glGetProgramInfoLog(u32 prog, int max_len, int* len, char
   int cp = (max_len > 0) ? (int)std::min<size_t>(msg.size(), (size_t)(max_len - 1)) : 0;
   if (info && max_len > 0) { memcpy(info, msg.data(), (size_t)cp); info[cp] = 0; }
   if (len) *len = cp;
+}
+static bool gl_is_shader_handle(u32 obj) {
+  std::lock_guard<std::mutex> lk(g_gl_mu);
+  wgl_ctx* c = cur_ctx();
+  return c && c->share->shaders.count(obj) != 0;
+}
+void TRT_GUEST_ABI trt_glDeleteObjectARB(u32 obj) {
+  if (!obj) return;
+  if (gl_is_shader_handle(obj)) trt_glDeleteShader(obj);
+  else trt_glDeleteProgram(obj);
+}
+void TRT_GUEST_ABI trt_glGetObjectParameterivARB(u32 obj, u32 pname, int* params) {
+  if (!params) return;
+  if (gl_is_shader_handle(obj)) trt_glGetShaderiv(obj, pname, params);
+  else trt_glGetProgramiv(obj, pname, params);
+}
+void TRT_GUEST_ABI trt_glGetInfoLogARB(u32 obj, int max_len, int* len, char* info) {
+  if (gl_is_shader_handle(obj)) trt_glGetShaderInfoLog(obj, max_len, len, info);
+  else trt_glGetProgramInfoLog(obj, max_len, len, info);
 }
 u8 TRT_GUEST_ABI trt_glIsProgram(u32 p) {
   std::lock_guard<std::mutex> lk(g_gl_mu);
@@ -3483,6 +3506,40 @@ void TRT_GUEST_ABI trt_glFramebufferTexture2D(u32 target, u32 attach, u32 textar
 void TRT_GUEST_ABI trt_glFramebufferTexture(u32 target, u32 attach, u32 tex, int lvl) {
   trt_glFramebufferTexture2D(target, attach, GL_TEXTURE_2D_V, tex, lvl);
 }
+void TRT_GUEST_ABI trt_glGetFramebufferAttachmentParameteriv(u32 target, u32 attach,
+                                                           u32 pname, int* params) {
+  if (!params) return;
+  std::lock_guard<std::mutex> lk(g_gl_mu);
+  wgl_ctx* c = cur_ctx();
+  if (!c) { *params = 0; return; }
+  u32 fbo_id = (target == GL_READ_FRAMEBUFFER_V) ? c->cur_read_fbo : c->cur_draw_fbo;
+  u32 tex_id = 0;
+  if (fbo_id) {
+    auto it = c->fbos.find(fbo_id);
+    if (it != c->fbos.end()) {
+      const auto& f = it->second;
+      if (attach >= GL_COLOR_ATTACHMENT0_V && attach < GL_COLOR_ATTACHMENT0_V + 8u)
+        tex_id = f.color_tex[attach - GL_COLOR_ATTACHMENT0_V];
+      else if (attach == GL_DEPTH_ATTACHMENT_V || attach == GL_DEPTH_STENCIL_ATTACHMENT_V)
+        tex_id = f.depth_tex;
+      else if (attach == GL_STENCIL_ATTACHMENT_V)
+        tex_id = f.stencil_tex;
+    }
+  }
+  switch (pname) {
+    case 0x8CD0u:  // GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE
+      *params = fbo_id == 0 ? 0x1800 /*GL_FRAMEBUFFER_DEFAULT*/
+                            : (tex_id ? 0x1702 /*GL_TEXTURE*/ : 0 /*GL_NONE*/);
+      break;
+    case 0x8CD1u: *params = (int)tex_id; break;  // GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME
+    case 0x8CD2u: *params = 0; break;            // TEXTURE_LEVEL
+    case 0x8210u: *params = 0x2601; break;       // COLOR_ENCODING (GL_LINEAR)
+    case 0x8211u: *params = 0x1401; break;       // COMPONENT_TYPE (GL_UNSIGNED_BYTE)
+    case 0x8212u: case 0x8213u: case 0x8214u: case 0x8215u:
+      *params = 8; break;                        // R/G/B/A_SIZE
+    default: *params = 0; break;
+  }
+}
 void TRT_GUEST_ABI trt_glGenRenderbuffers(int n, u32* rbos) {
   if (!rbos || n <= 0) return;
   std::lock_guard<std::mutex> lk(g_gl_mu);
@@ -3612,6 +3669,14 @@ void TRT_GUEST_ABI trt_glGetQueryObjectuiv(u32 q, u32 p, u32* params) {
   int v = 0;
   trt_glGetQueryObjectiv(q, p, &v);
   if (params) *params = (u32)v;
+}
+void TRT_GUEST_ABI trt_glGetQueryObjecti64v(u32, u32 pname, i64* params) {
+  if (params) *params = (pname == GL_QUERY_RESULT_AVAILABLE_V) ? 1 : 0;
+}
+void TRT_GUEST_ABI trt_glGetQueryObjectui64v(u32 q, u32 p, u64* params) {
+  i64 v = 0;
+  trt_glGetQueryObjecti64v(q, p, &v);
+  if (params) *params = (u64)v;
 }
 void TRT_GUEST_ABI trt_glDebugMessageCallback(void*, void*) {}
 void TRT_GUEST_ABI trt_glDebugMessageControl(u32, u32, u32, int, const u32*, u8) {}
@@ -3853,12 +3918,15 @@ const gl_proc_entry k_all_gl_procs[] = {
     {"glCreateShader", (void*)&trt_glCreateShader},
     {"glCreateShaderObjectARB", (void*)&trt_glCreateShader},
     {"glDeleteShader", (void*)&trt_glDeleteShader},
+    {"glDeleteObjectARB", (void*)&trt_glDeleteObjectARB},
     {"glShaderSource", (void*)&trt_glShaderSource},
     {"glShaderSourceARB", (void*)&trt_glShaderSource},
     {"glCompileShader", (void*)&trt_glCompileShader},
     {"glCompileShaderARB", (void*)&trt_glCompileShader},
     {"glGetShaderiv", (void*)&trt_glGetShaderiv},
     {"glGetShaderInfoLog", (void*)&trt_glGetShaderInfoLog},
+    {"glGetObjectParameterivARB", (void*)&trt_glGetObjectParameterivARB},
+    {"glGetInfoLogARB", (void*)&trt_glGetInfoLogARB},
     {"glIsShader", (void*)&trt_glIsShader},
 
     {"glCreateProgram", (void*)&trt_glCreateProgram},
@@ -3917,6 +3985,8 @@ const gl_proc_entry k_all_gl_procs[] = {
     {"glFramebufferTexture2D", (void*)&trt_glFramebufferTexture2D},
     {"glFramebufferTexture2DEXT", (void*)&trt_glFramebufferTexture2D},
     {"glFramebufferTexture", (void*)&trt_glFramebufferTexture},
+    {"glGetFramebufferAttachmentParameteriv", (void*)&trt_glGetFramebufferAttachmentParameteriv},
+    {"glGetFramebufferAttachmentParameterivEXT", (void*)&trt_glGetFramebufferAttachmentParameteriv},
     {"glGenRenderbuffers", (void*)&trt_glGenRenderbuffers},
     {"glGenRenderbuffersEXT", (void*)&trt_glGenRenderbuffers},
     {"glDeleteRenderbuffers", (void*)&trt_glDeleteRenderbuffers},
@@ -3939,12 +4009,24 @@ const gl_proc_entry k_all_gl_procs[] = {
     {"glWaitSync", (void*)&trt_glWaitSync},
     {"glGetSynciv", (void*)&trt_glGetSynciv},
     {"glGenQueries", (void*)&trt_glGenQueries},
+    {"glGenQueriesARB", (void*)&trt_glGenQueries},
     {"glDeleteQueries", (void*)&trt_glDeleteQueries},
+    {"glDeleteQueriesARB", (void*)&trt_glDeleteQueries},
     {"glBeginQuery", (void*)&trt_glBeginQuery},
+    {"glBeginQueryARB", (void*)&trt_glBeginQuery},
     {"glEndQuery", (void*)&trt_glEndQuery},
+    {"glEndQueryARB", (void*)&trt_glEndQuery},
     {"glGetQueryObjectiv", (void*)&trt_glGetQueryObjectiv},
+    {"glGetQueryObjectivARB", (void*)&trt_glGetQueryObjectiv},
     {"glGetQueryObjectuiv", (void*)&trt_glGetQueryObjectuiv},
+    {"glGetQueryObjectuivARB", (void*)&trt_glGetQueryObjectuiv},
+    {"glGetQueryObjecti64v", (void*)&trt_glGetQueryObjecti64v},
+    {"glGetQueryObjecti64vARB", (void*)&trt_glGetQueryObjecti64v},
+    {"glGetQueryObjectui64v", (void*)&trt_glGetQueryObjectui64v},
+    {"glGetQueryObjectui64vARB", (void*)&trt_glGetQueryObjectui64v},
+    {"glGetQueryObjectui64vEXT", (void*)&trt_glGetQueryObjectui64v},
     {"glDebugMessageCallback", (void*)&trt_glDebugMessageCallback},
+    {"glDebugMessageCallbackARB", (void*)&trt_glDebugMessageCallback},
     {"glDebugMessageControl", (void*)&trt_glDebugMessageControl},
 
     {"glBlendFuncSeparateEXT", (void*)&trt_glBlendFuncSeparate},

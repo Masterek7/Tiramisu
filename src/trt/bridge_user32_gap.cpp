@@ -1667,8 +1667,26 @@ int TRT_STDCALL trt_SetProcessDpiAwarenessContext(void* value) {
 int TRT_STDCALL trt_AreDpiAwarenessContextsEqual(void* dpiContextA, void* dpiContextB) {
   return dpiContextA == dpiContextB ? 1 : 0;
 }
+static thread_local intptr_t t_thread_dpi_ctx = -4;  // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+
+int TRT_STDCALL trt_IsValidDpiAwarenessContext(void* value) {
+  const intptr_t v = (intptr_t)value;
+  return (v <= -1 && v >= -5) ? 1 : 0;
+}
+void* TRT_STDCALL trt_SetThreadDpiAwarenessContext(void* value) {
+  if (!trt_IsValidDpiAwarenessContext(value)) return nullptr;
+  void* prev = (void*)t_thread_dpi_ctx;
+  t_thread_dpi_ctx = (intptr_t)value;
+  return prev;
+}
+int TRT_STDCALL trt_GetAwarenessFromDpiAwarenessContext(void* value) {
+  const intptr_t v = (intptr_t)value;
+  if (v == -2) return 1;            // DPI_AWARENESS_SYSTEM_AWARE
+  if (v == -3 || v == -4) return 2; // DPI_AWARENESS_PER_MONITOR_AWARE
+  return 0;                         // DPI_AWARENESS_UNAWARE
+}
 void* TRT_STDCALL trt_GetThreadDpiAwarenessContext(void) {
-  return (void*)(intptr_t)-4;  // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+  return (void*)t_thread_dpi_ctx;
 }
 void* TRT_STDCALL trt_GetWindowDpiAwarenessContext(void* hwnd) {
   (void)hwnd;
@@ -2730,6 +2748,9 @@ static const trt_named_fn k_u32_gap_fns[] = {
   {"GetDpiForSystem", (void*)&trt_GetDpiForSystem},
   {"SetProcessDPIAware", (void*)&trt_SetProcessDPIAware},
   {"SetProcessDpiAwarenessContext", (void*)&trt_SetProcessDpiAwarenessContext},
+  {"SetThreadDpiAwarenessContext", (void*)&trt_SetThreadDpiAwarenessContext},
+  {"IsValidDpiAwarenessContext", (void*)&trt_IsValidDpiAwarenessContext},
+  {"GetAwarenessFromDpiAwarenessContext", (void*)&trt_GetAwarenessFromDpiAwarenessContext},
   {"AreDpiAwarenessContextsEqual", (void*)&trt_AreDpiAwarenessContextsEqual},
   {"GetThreadDpiAwarenessContext", (void*)&trt_GetThreadDpiAwarenessContext},
   {"GetWindowDpiAwarenessContext", (void*)&trt_GetWindowDpiAwarenessContext},

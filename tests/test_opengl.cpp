@@ -335,6 +335,66 @@ int main(int argc, char** argv) {
     fn_swap((void*)1);
     CHECK(g_obs.swaps == prev_swaps + 1, "gdi32!SwapBuffers fires gl hooks swap_buffers");
 
+    // Check GL_ARB_timer_query & glGetQueryObjectui64v + GLSL 1.20 post-call swizzle (OpenSpindrift CRT/levels)
+    auto gl_str = (const u8*(TRT_GUEST_ABI*)(u32))resolve_gl("opengl32.dll", "glGetString");
+    auto get_sh_iv = (void(TRT_GUEST_ABI*)(u32, u32, int*))gpa("glGetShaderiv");
+    auto get_pr_iv = (void(TRT_GUEST_ABI*)(u32, u32, int*))gpa("glGetProgramiv");
+    const u8* exts = gl_str ? gl_str(0x1F03u /*GL_EXTENSIONS*/) : nullptr;
+    CHECK(exts && strstr((const char*)exts, "GL_ARB_timer_query") != nullptr &&
+              gpa("glGetQueryObjectui64v") != nullptr &&
+              gpa("glGetQueryObjectui64vEXT") != nullptr,
+          "GL_ARB_timer_query & glGetQueryObjectui64v procs resolve");
+
+    const char* vs120 =
+        "#version 120\n"
+        "#define QUAD_PLACE ftransform()\n"
+        "#define QUAD_UV gl_MultiTexCoord0.xy\n"
+        "varying vec2 uv;\n"
+        "void main(){ uv = QUAD_UV; gl_Position = QUAD_PLACE; }\n";
+    const char* fs120 =
+        "#version 120\n"
+        "#define HP\n"
+        "#define MP\n"
+        "uniform sampler2D tex;\n"
+        "uniform vec3 lv;\n"
+        "const MP mat3 M = mat3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);\n"
+        "vec3 levels(vec3 t){ vec3 c = t * lv, n = floor(c + 0.5); return mix(c, n, step(abs(c - n), vec3(0.25))); }\n"
+        "varying HP vec2 uv;\n"
+        "void main(){ gl_FragColor = vec4(M * levels(texture2D(tex, uv).rgb), 1.0); }\n";
+    u32 ovs = cr_sh(0x8B31u), ofs = cr_sh(0x8B30u), opr = mk_prog();
+    sh_src(ovs, 1, &vs120, nullptr); cmp_sh(ovs);
+    sh_src(ofs, 1, &fs120, nullptr); cmp_sh(ofs);
+    attach_sh(opr, ovs); attach_sh(opr, ofs); link_pr(opr);
+    int cs_ok = 0, ls_ok = 0;
+    get_sh_iv(ofs, 0x8B81u /*GL_COMPILE_STATUS*/, &cs_ok);
+    get_pr_iv(opr, 0x8B82u /*GL_LINK_STATUS*/, &ls_ok);
+    CHECK(cs_ok == 1 && ls_ok == 1,
+          "GLSL 1.20 ftransform + mat3(9) + texture2D().rgb swizzle compiles without stall");
+
+    // Verify GL_ARB_shader_objects handle namespace & queries + FBO attachment query
+    auto cr_sh_arb = (u32(TRT_GUEST_ABI*)(u32))gpa("glCreateShaderObjectARB");
+    auto mk_pr_arb = (u32(TRT_GUEST_ABI*)(void))gpa("glCreateProgramObjectARB");
+    auto get_obj_iv = (void(TRT_GUEST_ABI*)(u32, u32, int*))gpa("glGetObjectParameterivARB");
+    auto get_log_arb = (void(TRT_GUEST_ABI*)(u32, int, int*, char*))gpa("glGetInfoLogARB");
+    auto del_obj_arb = (void(TRT_GUEST_ABI*)(u32))gpa("glDeleteObjectARB");
+    auto get_fbo_att = (void(TRT_GUEST_ABI*)(u32, u32, u32, int*))gpa("glGetFramebufferAttachmentParameteriv");
+    CHECK(cr_sh_arb && mk_pr_arb && get_obj_iv && get_log_arb && del_obj_arb && get_fbo_att &&
+              gpa("glDebugMessageCallbackARB") != nullptr,
+          "GL_ARB_shader_objects + FBO attachment procs resolve");
+    u32 ash = cr_sh_arb(0x8B30u), apr = mk_pr_arb();
+    CHECK(ash != 0 && apr != 0 && ash != apr,
+          "ARB shader & program handles share unique ID namespace");
+    sh_src(ash, 1, &fs120, nullptr); cmp_sh(ash);
+    int arb_ok = 0, att_type = 0, att_name = 0;
+    get_obj_iv(ash, 0x8B81u, &arb_ok);
+    CHECK(arb_ok == 1, "glGetObjectParameterivARB reads shader COMPILE_STATUS");
+    get_fbo_att(0x8D40u, 0x8CE0u, 0x8CD0u, &att_type);
+    get_fbo_att(0x8D40u, 0x8CE0u, 0x8CD1u, &att_name);
+    CHECK(att_type == 0x1702 && att_name == 1,
+          "glGetFramebufferAttachmentParameteriv reports bound texture");
+    del_obj_arb(apr);
+    del_obj_arb(ash);
+
     mkcur(nullptr, nullptr);
     delctx(ctx);
   }

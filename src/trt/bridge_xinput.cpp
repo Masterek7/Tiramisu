@@ -192,6 +192,25 @@ u32 TRT_GUEST_ABI trt_XInputPowerOffController(u32 user_index) {
   return trt_pad_connected(user_index) ? k_err_success : k_err_device_not_connected;
 }
 
+// XInput 1.4 undocumented ordinal #108 (XInputGetBaseBusInformation), queried by SDL2
+struct xinput_base_bus_info {
+  u16 VendorId;
+  u16 ProductId;
+  u16 InputTypes;
+  u16 Unknown;
+  u8 Reserved[12];
+};
+u32 TRT_GUEST_ABI trt_XInputGetBaseBusInformation(u32 user_index, void* bus_info) {
+  if (!trt_pad_connected(user_index)) return k_err_device_not_connected;
+  if (!bus_info) return 87u;  // ERROR_INVALID_PARAMETER
+  xinput_base_bus_info* info = (xinput_base_bus_info*)bus_info;
+  memset(info, 0, sizeof(*info));
+  info->VendorId = 0x045Eu;   // Microsoft
+  info->ProductId = 0x02FFu;  // Xbox One Controller
+  info->InputTypes = 0x0003u;
+  return k_err_success;
+}
+
 int trt_bridge_register_xinput(void) {
   static const trt_named_fn k_fns[] = {
       {"XInputGetState", (void*)&trt_XInputGetState},
@@ -219,6 +238,8 @@ int trt_bridge_register_xinput(void) {
       {"#101", (void*)&trt_XInputWaitForGuideButton},
       {"#102", (void*)&trt_XInputCancelGuideButtonWait},
       {"#103", (void*)&trt_XInputPowerOffController},
+      {"XInputGetBaseBusInformation", (void*)&trt_XInputGetBaseBusInformation},
+      {"#108", (void*)&trt_XInputGetBaseBusInformation},
   };
   const int n = (int)(sizeof(k_fns) / sizeof(k_fns[0]));
   trt_module_register("xinput1_4.dll", TRT_ROUTE_BUILTIN, k_fns, n);

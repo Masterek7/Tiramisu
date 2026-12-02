@@ -315,6 +315,116 @@ void* TRT_GUEST_ABI ucrt__aligned_malloc(size_t sz, size_t align) {
 }
 void TRT_GUEST_ABI ucrt__aligned_free(void* p) { free(p); }
 
+// ---------------------------------------------------------------- MinGW CRT init & helpers
+static int g_ucrt_fmode = 0;
+static int g_ucrt_commode = 0;
+static int g_ucrt_argc = 1;
+static char g_ucrt_argv0[] = "guest.exe";
+static char* g_ucrt_argv_arr[] = {g_ucrt_argv0, NULL};
+static char** g_ucrt_argv_ptr = g_ucrt_argv_arr;
+static char* g_ucrt_env_arr[] = {NULL};
+static char** g_ucrt_env_ptr = g_ucrt_env_arr;
+static char g_ucrt_acmdln_buf[] = "guest.exe";
+static char* g_ucrt_acmdln_ptr = g_ucrt_acmdln_buf;
+
+int* TRT_GUEST_ABI ucrt___p__fmode(void) { return &g_ucrt_fmode; }
+int* TRT_GUEST_ABI ucrt___p__commode(void) { return &g_ucrt_commode; }
+int* TRT_GUEST_ABI ucrt___p___argc(void) { return &g_ucrt_argc; }
+char*** TRT_GUEST_ABI ucrt___p___argv(void) { return &g_ucrt_argv_ptr; }
+char** TRT_GUEST_ABI ucrt___p__acmdln(void) { return &g_ucrt_acmdln_ptr; }
+char*** TRT_GUEST_ABI ucrt___p__environ(void) { return &g_ucrt_env_ptr; }
+int TRT_GUEST_ABI ucrt__set_app_type(int t) { (void)t; return 0; }
+int TRT_GUEST_ABI ucrt__configure_narrow_argv(int mode) { (void)mode; return 0; }
+int TRT_GUEST_ABI ucrt__initialize_narrow_environment(void) { return 0; }
+int TRT_GUEST_ABI ucrt__set_new_mode(int mode) { (void)mode; return 0; }
+int TRT_GUEST_ABI ucrt__configthreadlocale(int flag) { (void)flag; return 0; }
+void TRT_GUEST_ABI ucrt___setusermatherr(void* fn) { (void)fn; }
+void* TRT_GUEST_ABI ucrt__set_invalid_parameter_handler(void* fn) { (void)fn; return NULL; }
+void* TRT_GUEST_ABI ucrt_signal(int sig, void* fn) { (void)sig; (void)fn; return NULL; }
+
+typedef void (__attribute__((ms_abi)) * ucrt_atexit_fn)(void);
+static ucrt_atexit_fn g_ucrt_atexit[64];
+static unsigned g_ucrt_atexit_n = 0;
+int TRT_GUEST_ABI ucrt__crt_atexit(void* fn) {
+  if (!fn || g_ucrt_atexit_n >= 64) return -1;
+  g_ucrt_atexit[g_ucrt_atexit_n++] = (ucrt_atexit_fn)fn;
+  return 0;
+}
+void TRT_GUEST_ABI ucrt__cexit(void) {
+  while (g_ucrt_atexit_n > 0) {
+    ucrt_atexit_fn fn = g_ucrt_atexit[--g_ucrt_atexit_n];
+    if (fn) fn();
+  }
+}
+
+int TRT_GUEST_ABI ucrt__stricmp(const char* a, const char* b) {
+  return strcasecmp(a ? a : "", b ? b : "");
+}
+int TRT_GUEST_ABI ucrt__strnicmp(const char* a, const char* b, size_t n) {
+  return strncasecmp(a ? a : "", b ? b : "", n);
+}
+char* TRT_GUEST_ABI ucrt__strlwr(char* s) {
+  if (!s) return NULL;
+  for (char* p = s; *p; ++p) *p = (char)tolower((unsigned char)*p);
+  return s;
+}
+char* TRT_GUEST_ABI ucrt__strupr(char* s) {
+  if (!s) return NULL;
+  for (char* p = s; *p; ++p) *p = (char)toupper((unsigned char)*p);
+  return s;
+}
+int TRT_GUEST_ABI ucrt__wcsicmp(const wchar_t* a, const wchar_t* b) {
+  if (!a) a = L"";
+  if (!b) b = L"";
+  while (*a && *b) {
+    wint_t ca = towlower(*a++), cb = towlower(*b++);
+    if (ca != cb) return (int)ca - (int)cb;
+  }
+  return (int)towlower(*a) - (int)towlower(*b);
+}
+wchar_t* TRT_GUEST_ABI ucrt__wcsdup(const wchar_t* s) {
+  if (!s) return NULL;
+  size_t n = wcslen(s) + 1;
+  wchar_t* d = (wchar_t*)malloc(n * sizeof(wchar_t));
+  if (d) memcpy(d, s, n * sizeof(wchar_t));
+  return d;
+}
+long TRT_GUEST_ABI ucrt_atol(const char* s) { return atol(s ? s : ""); }
+long TRT_GUEST_ABI ucrt_lrintf(float x) { return lrintf(x); }
+static char* ucrt_fmt_ull(unsigned long long uv, int neg, char* buf, int radix) {
+  if (!buf || radix < 2 || radix > 36) return buf;
+  char tmp[72];
+  int i = 0;
+  do {
+    unsigned d = (unsigned)(uv % (unsigned)radix);
+    tmp[i++] = (char)(d < 10 ? ('0' + d) : ('a' + (d - 10)));
+    uv /= (unsigned)radix;
+  } while (uv);
+  int j = 0;
+  if (neg) buf[j++] = '-';
+  while (i > 0) buf[j++] = tmp[--i];
+  buf[j] = '\0';
+  return buf;
+}
+char* TRT_GUEST_ABI ucrt__itoa(int v, char* b, int r) {
+  if (r == 10 && v < 0) return ucrt_fmt_ull((unsigned long long)(-(long long)v), 1, b, r);
+  return ucrt_fmt_ull((unsigned int)v, 0, b, r);
+}
+char* TRT_GUEST_ABI ucrt__ltoa(long v, char* b, int r) {
+  if (r == 10 && v < 0) return ucrt_fmt_ull((unsigned long long)(-(long long)v), 1, b, r);
+  return ucrt_fmt_ull((unsigned long)v, 0, b, r);
+}
+char* TRT_GUEST_ABI ucrt__ultoa(unsigned long v, char* b, int r) {
+  return ucrt_fmt_ull(v, 0, b, r);
+}
+char* TRT_GUEST_ABI ucrt__i64toa(long long v, char* b, int r) {
+  if (r == 10 && v < 0) return ucrt_fmt_ull((unsigned long long)(-v), 1, b, r);
+  return ucrt_fmt_ull((unsigned long long)v, 0, b, r);
+}
+char* TRT_GUEST_ABI ucrt__ui64toa(unsigned long long v, char* b, int r) {
+  return ucrt_fmt_ull(v, 0, b, r);
+}
+
 // ---------------------------------------------------------------- lookup
 struct ucrt_wrap_entry {
   const char* name;
@@ -445,6 +555,35 @@ static const struct ucrt_wrap_entry k_ucrt_wraps[] = {
     {"__acrt_iob_func", (void*)&ucrt___acrt_iob_func},
     {"_aligned_malloc", (void*)&ucrt__aligned_malloc},
     {"_aligned_free", (void*)&ucrt__aligned_free},
+    {"__p__fmode", (void*)&ucrt___p__fmode},
+    {"__p__commode", (void*)&ucrt___p__commode},
+    {"__p___argc", (void*)&ucrt___p___argc},
+    {"__p___argv", (void*)&ucrt___p___argv},
+    {"__p__acmdln", (void*)&ucrt___p__acmdln},
+    {"__p__environ", (void*)&ucrt___p__environ},
+    {"_set_app_type", (void*)&ucrt__set_app_type},
+    {"_configure_narrow_argv", (void*)&ucrt__configure_narrow_argv},
+    {"_initialize_narrow_environment", (void*)&ucrt__initialize_narrow_environment},
+    {"_set_new_mode", (void*)&ucrt__set_new_mode},
+    {"_configthreadlocale", (void*)&ucrt__configthreadlocale},
+    {"__setusermatherr", (void*)&ucrt___setusermatherr},
+    {"_set_invalid_parameter_handler", (void*)&ucrt__set_invalid_parameter_handler},
+    {"signal", (void*)&ucrt_signal},
+    {"_crt_atexit", (void*)&ucrt__crt_atexit},
+    {"_cexit", (void*)&ucrt__cexit},
+    {"_stricmp", (void*)&ucrt__stricmp},
+    {"_strnicmp", (void*)&ucrt__strnicmp},
+    {"_strlwr", (void*)&ucrt__strlwr},
+    {"_strupr", (void*)&ucrt__strupr},
+    {"_wcsicmp", (void*)&ucrt__wcsicmp},
+    {"_wcsdup", (void*)&ucrt__wcsdup},
+    {"atol", (void*)&ucrt_atol},
+    {"lrintf", (void*)&ucrt_lrintf},
+    {"_itoa", (void*)&ucrt__itoa},
+    {"_ltoa", (void*)&ucrt__ltoa},
+    {"_ultoa", (void*)&ucrt__ultoa},
+    {"_i64toa", (void*)&ucrt__i64toa},
+    {"_ui64toa", (void*)&ucrt__ui64toa},
 };
 
 // Resolve a UCRT symbol to its ms_abi wrapper. NULL = not wrapped (the caller
