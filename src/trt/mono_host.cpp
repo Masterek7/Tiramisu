@@ -592,9 +592,12 @@ extern "C" int trt_mono_run(const trt_mono_config* cfg,
   {
     std::string combined_asm_path;
     build_mono_mod_search_dirs(cfg, &combined_asm_path, ';');
-    const char* base_asm = (cfg->assemblies_path && cfg->assemblies_path[0])
-        ? cfg->assemblies_path
-        : default_assemblies_path();
+    const char* base_asm = nullptr;
+    if (cfg->assemblies_path && cfg->assemblies_path[0]) {
+      base_asm = cfg->assemblies_path;
+    } else if (default_assemblies_path()) {
+      base_asm = g_default_assemblies_path;
+    }
     if (base_asm && base_asm[0]) {
       if (!combined_asm_path.empty()) combined_asm_path.push_back(';');
       combined_asm_path += base_asm;
