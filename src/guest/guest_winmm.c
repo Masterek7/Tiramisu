@@ -36,11 +36,20 @@ u32 GSTD guest_winmm_main(u64 a, u64 b, u64 c) {
   if (timeBeginPeriod(1) == 0) bits |= 0x01u;
 
   // 2. clock nondecreasing across a busy window, and actually advances
+  // Spin until the millisecond clock ticks, bounded by an iteration cap
+  // (seconds of work on any CPU), instead of a fixed-length busy loop: a
+  // fixed loop finishes inside one millisecond on a fast host and reported
+  // a stalled clock that was not stalled. A frozen clock still hits the cap.
   const u32 t0 = timeGetTime();
   u32 t1 = t0;
-  for (volatile int i = 0; i < 3000000; ++i) {}
-  t1 = timeGetTime();
-  if (t1 >= t0) bits |= 0x02u;
+  int monotonic = 1;
+  for (volatile u32 i = 0; i < 200000000u; ++i) {
+    const u32 t = timeGetTime();
+    if (t < t1) monotonic = 0;
+    t1 = t;
+    if (t1 != t0) break;
+  }
+  if (monotonic && t1 >= t0) bits |= 0x02u;
   if (t1 > t0) bits |= 0x04u;
 
   // 3. legacy device probes answer without crashing
