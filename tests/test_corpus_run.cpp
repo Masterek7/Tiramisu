@@ -1810,7 +1810,7 @@ int child_boot(const char* path) {
   // mount the probe fails forever and the candidate loop spun 2.5M opens
   // (watchdog exit 43). Mount a scratch C: and create Temp on it.
   {
-    char ctpl[] = "/tmp/opencode/tiramisu-drivec.XXXXXX";
+    char ctpl[] = "/tmp/tiramisu-test/tiramisu-drivec.XXXXXX";
     if (mkdtemp(ctpl)) {
       trt_vfs_mount("c:", ctpl);
       char tdir[1100];

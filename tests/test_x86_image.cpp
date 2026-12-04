@@ -125,7 +125,7 @@ static int run_real_pe32(const char* path, u32 reason = 1) {
   int rc = trt_map_pe32(&be, &real_rs, data.data(), data.size(), &img);
   if (rc != TRT_OK || !img) { printf("map rc=%d\n", rc); return 2; }
   trt_x86_set_resolver(&real_rs);
-  g_trace = fopen("/tmp/opencode/x86-trace.txt", "w");
+  g_trace = fopen("/tmp/tiramisu-test/x86-trace.txt", "w");
   trt_x86_set_trace(&trace_op);
   u32 eax = 0;
   u32 args[3] = {img->guest_base, reason, 0};

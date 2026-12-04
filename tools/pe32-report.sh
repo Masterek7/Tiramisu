@@ -4,7 +4,8 @@
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$here"
-out=/tmp/opencode/pe32-report
+mkdir -p /tmp/tiramisu-test
+out=/tmp/tiramisu-test/pe32-report
 mkdir -p "$out"
 
 clang++ -std=c++17 -O2 -Wall -no-pie -I src/trt \
@@ -12,7 +13,7 @@ clang++ -std=c++17 -O2 -Wall -no-pie -I src/trt \
   src/trt/images.cpp src/trt/pe_loader.cpp src/trt/module_table.cpp \
   src/trt/apiset.cpp src/trt/pe_exports.cpp src/trt/thunk.cpp \
   src/trt/vfs.cpp src/trt/iso.cpp \
-  /tmp/opencode/x86-image-test/miniz_tinfl.o -o "$out/test_x86_image" || exit 1
+  /tmp/tiramisu-test/x86-image-test/miniz_tinfl.o -o "$out/test_x86_image" || exit 1
 
 {
   echo '# PE32 execution report (measured)'

@@ -139,7 +139,7 @@ int main(int argc, char** argv) {
 
   // mount C: into a scratch dir so FLAG_CREATE lands somewhere real
   char drive[64];
-  snprintf(drive, sizeof(drive), "/tmp/opencode/shell-test-%d", getpid());
+  snprintf(drive, sizeof(drive), "/tmp/tiramisu-test/shell-test-%d", getpid());
   trt_vfs_mount("c:", drive);
 
   // the guest binds the bridge addresses DIRECTLY (ms_abi = guest ABI,

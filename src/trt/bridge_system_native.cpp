@@ -13,8 +13,8 @@
 // The Linux gate is untouched: the Linux hook never installs that dllmap,
 // so offline Mono keeps using the real libmono-native.so.
 //
-// CONTRACT SOURCES (all measured, not guessed — see
-// ~/tiramisu-gow-skye/docs/progress/sysnative-bridge-report.md):
+// CONTRACT SOURCES (all measured, not guessed — from the System.Native
+// bridge measurement report kept with the project's progress notes):
 //   * Signatures: monodis --implmap on mscorlib/System/System.Core
 //     (46 unique native entry points across the three assemblies).
 //   * Struct layouts: reflection probe (Marshal.OffsetOf/SizeOf) on the

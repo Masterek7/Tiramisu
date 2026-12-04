@@ -3,8 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
-clang_bin="/usr/lib/llvm-19/bin/clang"
-lld_bin="$HOME/.local/bin/lld-link"
+. tools/toolchain.sh
+clang_bin="$CLANG"
+lld_bin="$LLD_LINK"
 cat > "$tmpdir/a.c" <<'C'
 __declspec(dllimport) int cycle_b(void);
 __declspec(dllexport) int cycle_a(void) { return 7; }

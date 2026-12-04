@@ -11,7 +11,8 @@ out="${1:-out}"; mkdir -p "$out/layout" "$out/obj"
 CB="${UWP_CROSSBUILD:-$here/../gow-uwp/ref/uwp-crossbuild}"
 [[ -x "$CB/scripts/build.sh" ]] || CB="$HOME/gow-uwp/ref/uwp-crossbuild"
 [[ -x "$CB/scripts/build.sh" ]] || { echo "ERROR: uwp-crossbuild wrapper not found (set UWP_CROSSBUILD)" >&2; exit 2; }
-[[ -d "$HOME/.cache/uwp-crossbuild/xwin/sdk" ]] || { echo "ERROR: no SDK — run: xwin --accept-license --arch x86_64 splat --output ~/.cache/uwp-crossbuild/xwin" >&2; exit 2; }
+XWIN_ROOT="${XWIN_ROOT:-$HOME/.cache/uwp-crossbuild/xwin}"; export XWIN_ROOT
+[[ -d "$XWIN_ROOT/sdk" ]] || { echo "ERROR: no SDK at $XWIN_ROOT — run: xwin --accept-license --arch x86_64 splat --output $XWIN_ROOT (or set XWIN_ROOT)" >&2; exit 2; }
 command -v makemsix >/dev/null || { echo "ERROR: makemsix not in PATH" >&2; exit 2; }
 
 # --- 1. build the offline test first: loader core must be green on host ------
@@ -104,7 +105,7 @@ UWP_OBJ_DIR="$out/obj" "$CB/scripts/build.sh" --uwp \
   src/trt/bridge_dstorage.cpp src/trt/bridge_eos.cpp src/trt/bridge_bink.cpp src/trt/bridge_oodle.cpp src/trt/bridge_wwise.cpp \
   src/trt/audio_codecs.cpp \
   src/trt/bridge_criware.cpp src/trt/bridge_miles.cpp \
-  src/trt/bridge_heap.cpp src/trt/bridge_kernel32.cpp src/trt/bridge_kernel32_gap.cpp src/trt/bridge_user32.cpp src/trt/bridge_user32_gap.cpp src/trt/input.cpp \
+  src/trt/bridge_heap.cpp src/trt/bridge_kernel32.cpp src/trt/bridge_kernel32_prims.cpp src/trt/bridge_kernel32_gap.cpp src/trt/bridge_user32.cpp src/trt/bridge_user32_gap.cpp src/trt/input.cpp \
   src/trt/bridge_nvapi.cpp src/trt/bridge_gdiplus.cpp src/trt/bridge_fmod.cpp \
   src/trt/bridge_wldap32.cpp src/trt/bridge_ktmw32.cpp \
   src/trt/bridge_fmod_studio.cpp \

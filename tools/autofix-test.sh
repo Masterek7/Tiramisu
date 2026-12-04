@@ -9,7 +9,8 @@ py="python3"
 rc=0
 
 echo "== signature matching + applied repairs =="
-tmp=$(mktemp -d /tmp/opencode/autofix-XXXXXX)
+mkdir -p /tmp/tiramisu-test
+tmp=$(mktemp -d /tmp/tiramisu-test/autofix-XXXXXX)
 game="$tmp/game"; mkdir -p "$game"
 # raccoin has real named gaps, so the retry loop has something to work on.
 find corpus-local/raccoin -maxdepth 1 -type f \( -name '*.exe' -o -name '*.dll' \) \

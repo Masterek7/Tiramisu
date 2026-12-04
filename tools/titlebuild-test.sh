@@ -37,7 +37,8 @@ for d in corpus-local/*/; do
 done
 
 echo "== generated package =="
-tmp=$(mktemp -d /tmp/opencode/titlebuild-XXXXXX)
+mkdir -p /tmp/tiramisu-test
+tmp=$(mktemp -d /tmp/tiramisu-test/titlebuild-XXXXXX)
 mkdir -p "$tmp/game"
 pe=$(find corpus-local -type f -iname '*.exe' | head -1)
 cp "$pe" "$tmp/game/" 2>/dev/null
