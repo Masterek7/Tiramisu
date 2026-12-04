@@ -1,6 +1,6 @@
 // tiramisu/src/trt/bridge_hid.h
 // HID (hid.dll) + SetupAPI (setupapi.dll) device-enumeration bridge.
-// Ported from ~/gow-uwp/ref/xboxnative/xbox-test/uwph/hid/backend.c.
+// Ported from the xboxnative UWP HID backend (xbox-test/uwph/hid/backend.c).
 //
 // Xbox Series X|S UWP exposes gamepads via Windows.Gaming.Input / XInput
 // (bridged in bridge_xinput.cpp), not raw desktop HID device nodes.

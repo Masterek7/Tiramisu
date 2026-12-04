@@ -2,7 +2,7 @@
 """Patch a Tiramisu AppxManifest.xml to spoof the Microsoft Edge UWP identity.
 
 This is the build-time half of the Xbox hardware-mouse experiment documented in
-XBOX-MOUSE.md. It does NOT contact Microsoft or change any host code: it only
+docs/XBOX-MOUSE.md. It does NOT contact Microsoft or change any host code: it only
 rewrites the manifest Identity/Publisher so the resulting Package Family Name is
 the well-known Edge PFN:
 

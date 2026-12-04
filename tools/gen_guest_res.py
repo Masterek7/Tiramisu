@@ -17,7 +17,7 @@
 #   0x2C0 RCDATA 101 blob (16 bytes)
 #   0x2D0 PAYLOAD blob (4 bytes)
 #   0x2E0 string block (16 slots, slot 5 = "HELLO RSRC")
-import struct, sys, subprocess, os
+import struct, sys, subprocess
 
 SECTION_SIZE = 0x340
 PLACEHOLDER = 0x11223344

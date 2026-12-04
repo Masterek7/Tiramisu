@@ -49,7 +49,7 @@ int main() {
   const std::string root = std::string(tmpdir) + "trt_settings_test";
   _mkdir(root.c_str());
 #else
-  const std::string root = "/tmp/opencode/trt_settings_test";
+  const std::string root = "/tmp/tiramisu-test/trt_settings_test";
   mkdir(root.c_str(), 0755);
 #endif
 

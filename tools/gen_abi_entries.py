@@ -972,7 +972,7 @@ def main() -> int:
     remaining = sum(len(v) for v in unresolved.values())
 
     if args.report or args.why:
-        print(f"  resolved by source: " +
+        print("  resolved by source: " +
               ", ".join(f"{k}={v}" for k, v in by_source.items()))
         print(f"  entries: {len(stdcall)} stdcall, {len(cdecl)} cdecl "
               f"({kept} carried over); {remaining} gaps left")
@@ -1004,7 +1004,7 @@ def main() -> int:
 
     print(f"wrote {OUT}: {len(stdcall)} stdcall, {len(cdecl)} cdecl "
           f"({kept} carried over)")
-    print(f"  resolved by source: " +
+    print("  resolved by source: " +
           ", ".join(f"{k}={v}" for k, v in by_source.items()))
     for key, syms in sorted(reasons.items()):
         print(f"  left visible - {key}: {len(syms)}")

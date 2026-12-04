@@ -9,7 +9,7 @@ writes a machine-readable JSON summary.
 Usage:
     python3 tools/auto-compat.py <game.exe> [--src src/trt] [--out report.json]
 """
-import argparse, json, os, re, struct, sys
+import argparse, json, os, re, struct
 
 def rva2off(data, rva):
     pe = struct.unpack_from('<I', data, 0x3c)[0]
@@ -160,8 +160,6 @@ DLL_ALIASES = {
     'api-ms-win-core-processthreads-l1-1-1': ['kernel32'],
     'libgcc_s_seh-1': [],
     'ucrtbase': ['msvcrt'],
-    'steam_api64': ['steam_api'],
-    'steam_api': ['steam_api'],
     'avrt': ['wasapi'],
     'dwmapi': ['d3d'],
     'uxtheme': ['sys_extras'],

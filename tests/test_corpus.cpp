@@ -939,7 +939,7 @@ int run_corpus(int argc, char** argv) {
   // Generated shim manifest: a title-specific unknown DLL must bind to a
   // fail-visible STUB before the loader walks any IAT.
   {
-    const char* sdir = "/tmp/opencode/tiramisu-shimtest";
+    const char* sdir = "/tmp/tiramisu-test/tiramisu-shimtest";
     std::string mk = std::string("mkdir -p '") + sdir + "/.tiramisu'";
     if (system(mk.c_str()) == 0) {
       FILE* sf = fopen((std::string(sdir) + "/.tiramisu/shims.txt").c_str(),

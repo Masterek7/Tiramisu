@@ -202,7 +202,7 @@ void waveout_submit(const void* pcm, u32 bytes) {
   // tests, exactly as a real device's sample counter would.
   const u32 frame_bytes = g_waveout.channels * (g_waveout.bits / 8);
   if (frame_bytes) g_waveout.frames += bytes / frame_bytes;
-  void (*submit)(const void*, u32, u32, u32, u32, void*) = nullptr;
+  trt_audio_submit_fn submit = nullptr;
   void* user = nullptr;
   trt_audio_get_hooks(&submit, &user);
   if (!submit) return;

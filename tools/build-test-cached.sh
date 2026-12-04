@@ -10,12 +10,7 @@ out=tests/out
 mkdir -p "$out"
 
 # --- pick the LLVM 19 toolchain (STL/loader parity with the console build) ---
-LLVM_BIN="/usr/lib/llvm-19/bin"
-CLANG="$LLVM_BIN/clang"
-LLD_LINK="$HOME/.local/bin/lld-link"
-LLVM_DLLTOOL="$LLVM_BIN/llvm-dlltool"
-[[ -x "$CLANG" ]] || CLANG="$HOME/.local/bin/clang-19"
-[[ -x "$CLANG" ]] || { echo "ERROR: clang 19 not found" >&2; exit 1; }
+. "$here/tools/toolchain.sh"
 "$CLANG" --version | head -1
 
 # --- 0. cached objects (resume-friendly local variant) ---

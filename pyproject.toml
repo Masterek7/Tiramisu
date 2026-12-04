@@ -1,0 +1,28 @@
+# Python tooling for tools/ and tests/py_tools/ (the runtime itself is C/C++).
+# Not a distributable package: this file only pins dev dependencies and
+# configures pytest + ruff so every machine (and CI) runs them the same way.
+#
+#   python3 -m pip install -r requirements-dev.txt
+#   python3 -m pytest
+#   ruff check tools tests/py_tools
+
+[project]
+name = "tiramisu-tools"
+version = "0.0.0"
+description = "Developer tooling for the Tiramisu UWP runtime (not published)"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests/py_tools"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+extend-exclude = ["third_party", "tests/out", "out"]
+
+[tool.ruff.lint]
+# Correctness first: pyflakes (F) + pycodestyle errors (E9 syntax, E7xx
+# statements). Style rules can be ratcheted in later without churning history.
+select = ["E7", "E9", "F"]
+ignore = ["E701", "E702", "E731", "E741"]

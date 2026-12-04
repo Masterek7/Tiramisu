@@ -18,11 +18,20 @@ every doc fix helps. Here's how to contribute effectively.
 git clone https://github.com/<org>/tiramisu.git
 cd tiramisu
 
-# Prereqs: LLVM 19 (clang-cl, lld-link), xwin splat, makemsix, osslsigncode
-# See README.md "Build" section for full list.
+# Prereqs: LLVM 19 (clang, clang-cl, lld-link), xwin splat, makemsix, osslsigncode
+# See README.md "Build" section for full list. Toolchain paths are picked in
+# tools/toolchain.sh and overridable (LLVM_BIN, LLD_LINK, XWIN_ROOT, ...).
 
-# Run the offline gate (must pass before any PR)
+# Run the offline gate (must pass before any PR; CI runs it too)
 tools/build-test.sh
+
+# Python tooling: tests + lint
+python3 -m pip install -r requirements-dev.txt
+python3 -m pytest
+ruff check tools tests/py_tools
+
+# C/C++ style: format only the lines you touched (see .clang-format)
+git clang-format
 
 # Cross-build the UWP host
 tools/build-host.sh

@@ -15,10 +15,8 @@ This tool:
 """
 
 import math
-import os
 import re
 import struct
-import subprocess
 import sys
 
 _S = ([7, 12, 17, 22] * 4) + ([5, 9, 14, 20] * 4) + ([4, 11, 16, 23] * 4) + ([6, 10, 15, 21] * 4)

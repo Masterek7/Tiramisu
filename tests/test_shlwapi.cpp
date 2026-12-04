@@ -137,7 +137,7 @@ int main(int argc, char** argv) {
   trt_bridge_register_shlwapi();
 
   char drive[64];
-  snprintf(drive, sizeof(drive), "/tmp/opencode/shlwapi-test-%d", getpid());
+  snprintf(drive, sizeof(drive), "/tmp/tiramisu-test/shlwapi-test-%d", getpid());
   mkdir(drive, 0755);  // the mount root must exist for CreateFileW
   trt_vfs_mount("c:", drive);
   {

@@ -46,7 +46,7 @@ def render(
         f"reason={reason}",
         f"detail={detail}",
         f"settings_ini:\n{settings_ini}",
-        f"active_subsystems=[]",
+        "active_subsystems=[]",
         f"shader_census={census_json}",
         f"log_tail:\n{log_tail}",
         f"allowlist_keys={allow}",

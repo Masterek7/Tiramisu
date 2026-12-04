@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased] — tooling, CI and repository hygiene
+
+- Fix the audio sink getter: `trt_audio_get_hooks` now hands out the sink's real `int`-returning type (`trt_audio_submit_fn`) instead of a `void`-returning cast; clang 19 `-Werror` refused the old cast in `bridge_audio.cpp` / `bridge_dsound.cpp`.
+- One toolchain pick (`tools/toolchain.sh`, LLVM 19 by default, overridable via `LLVM_BIN`, `CXX`, `LLD_LINK`, `XWIN_ROOT`, ...) shared by the gate, corpus and resource scripts; `libtrt.a` is now built by the same LLVM as the guests instead of whatever `clang++` is first on `PATH`.
+- Suites write fixtures under `/tmp/tiramisu-test` (created by the scripts) instead of a machine-specific path.
+- The write-watch suite checks the honest failure on kernels without soft-dirty instead of failing there.
+- `tools/auto-compat.py`: drop duplicate `steam_api`/`steam_api64` aliases that pointed at a non-existent bridge.
+- CI (`.github/workflows/ci.yml`): offline gate + pytest + ruff on every push and PR.
+- Split stateless Interlocked*/Rtl*Memory primitives into `bridge_kernel32_prims.cpp`.
+- Repository hygiene: fixed broken Mono symlinks, removed `tools/mochi_gemini_relay.ts` (hard-wired to one machine), merged third-party notices, moved notes into `docs/`, slimmed README (`docs/how-it-works.md`, `docs/status.md`), added `pyproject.toml`, `requirements-dev.txt`, `.clang-format`, `.clang-tidy`, `CLAUDE.md`.
+
 ## [0.2.5.12] — Cuphead rendering and input
 
 - Fix D3D11 presentation state isolation, DXBC signature blobs, and the Win32 window sizing sequence used by normal Play.

@@ -16,10 +16,12 @@ void trt_audio_set_hooks(int (*submit)(const void* pcm, u32 bytes, u32 rate,
                                        u32 channels, u32 bytes_per_sample,
                                        void* user),
                          void* user);
-void trt_audio_get_hooks(void (**submit)(const void* pcm, u32 bytes, u32 rate,
-                                         u32 channels, u32 bytes_per_sample,
-                                         void* user),
-                         void** user);
+// The sink's real type: it returns int. Callers that ignore the result still
+// call it through this type, never through a void-returning cast.
+typedef int (*trt_audio_submit_fn)(const void* pcm, u32 bytes, u32 rate,
+                                   u32 channels, u32 bytes_per_sample,
+                                   void* user);
+void trt_audio_get_hooks(trt_audio_submit_fn* submit, void** user);
 
 // Multi-voice mixer hook (host registers a concurrent software mixer here)
 typedef int (*trt_audio_voice_submit_fn)(u64 voice_id, const void* pcm,

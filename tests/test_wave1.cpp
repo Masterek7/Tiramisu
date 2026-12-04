@@ -18,11 +18,31 @@
 #include <stdlib.h>
 #include <string>
 #include <string.h>
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
+
+// Same probe as bridge_kernel32.cpp's ww_softdirty_works(): a first-touch
+// write must set pagemap bit 55 on a present page.
+static bool host_has_soft_dirty() {
+  void* p = mmap(nullptr, 4096, PROT_READ | PROT_WRITE,
+                 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (p == MAP_FAILED) return false;
+  ((volatile unsigned char*)p)[0] = 1;
+  bool ok = false;
+  const int pm = open("/proc/self/pagemap", O_RDONLY);
+  if (pm >= 0) {
+    unsigned long long ent = 0;
+    ok = pread(pm, &ent, 8, ((uintptr_t)p / 4096) * 8) == 8 &&
+         ((ent >> 63) & 1) && ((ent >> 55) & 1);
+    close(pm);
+  }
+  munmap(p, 4096);
+  return ok;
+}
 
 extern "C" {
 void* TRT_STDCALL trt_CreateFileW(const u16* name, u32 access, u32 share,
@@ -1598,16 +1618,26 @@ int main() {
         void* addrs[8] = {};
         u32 gran = 0;
         const u32 rc = pGww(0 /*no reset*/, gc, 1 << 20, addrs, &n, &gran);
-        CHECK(rc == 0, "GetWriteWatch answers success (host passthrough or soft-dirty)");
-        CHECK(n == 2 && addrs[0] == gc &&
-                  addrs[1] == (void*)((u8*)gc + 3 * 4096),
-              "GetWriteWatch reports exactly the 2 written pages, page-granular");
-        // reset then re-query: clean means n == 0
-        if (pRww) pRww(gc, 1 << 20);
-        u64 n2 = 8;
-        void* addrs2[8] = {};
-        const u32 rc2 = pGww(0, gc, 1 << 20, addrs2, &n2, &gran);
-        CHECK(rc2 == 0 && n2 == 0, "after ResetWriteWatch the region reports clean");
+        // The Linux gate emulates write-watch with pagemap soft-dirty bits.
+        // Kernels built without CONFIG_MEM_SOFT_DIRTY (or that hide the bit
+        // from unprivileged readers) cannot answer it; there the contract is
+        // the HONEST failure, never a fabricated "0 dirty pages".
+        if (!host_has_soft_dirty()) {
+          printf("  NOTE host kernel has no working soft-dirty: checking the honest failure path\n");
+          CHECK(rc == (u32)-1 && n == 0,
+                "GetWriteWatch fails named on a host without soft-dirty (no fake clean answer)");
+        } else {
+          CHECK(rc == 0, "GetWriteWatch answers success (host passthrough or soft-dirty)");
+          CHECK(n == 2 && addrs[0] == gc &&
+                    addrs[1] == (void*)((u8*)gc + 3 * 4096),
+                "GetWriteWatch reports exactly the 2 written pages, page-granular");
+          // reset then re-query: clean means n == 0
+          if (pRww) pRww(gc, 1 << 20);
+          u64 n2 = 8;
+          void* addrs2[8] = {};
+          const u32 rc2 = pGww(0, gc, 1 << 20, addrs2, &n2, &gran);
+          CHECK(rc2 == 0 && n2 == 0, "after ResetWriteWatch the region reports clean");
+        }
         pValloc(gc, 0, 0x8000u /*MEM_RELEASE*/, 0);
       }
     }
