@@ -46,7 +46,7 @@ def walk_remote(portal: DevicePortal, pfn: str, remote: str):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--console", default=os.environ.get("XBOX_IP", "10.0.0.23"))
-    ap.add_argument("--user", default=os.environ.get("XBOX_USER", "jewboy420"))
+    ap.add_argument("--user", default=os.environ.get("XBOX_USER", "xboxuser"))
     ap.add_argument("--password", default=os.environ.get("XBOX_PASSWORD", "none"))
     ap.add_argument("--port", type=int, default=int(os.environ.get("XBOX_PORT", "11443")))
     ap.add_argument("--from-pfn", required=True, help="old package FULL name")

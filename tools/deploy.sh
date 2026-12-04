@@ -25,7 +25,7 @@
 #   - /api/etw/* does NOT exist on Xbox Dev Mode; use dumps + app log files
 set -euo pipefail
 DP_HOST="${DP_HOST:?set DP_HOST=<console ip>}"
-DP_USER="${DP_USER:-jewboy420}"
+DP_USER="${DP_USER:-xboxuser}"  # set DP_USER to your Device Portal user name
 DP_PASS="${DP_PASS:?set DP_PASS=<device portal password>}"
 DP_PORT="${DP_PORT:-11443}"
 BASE="https://$DP_HOST:$DP_PORT"
