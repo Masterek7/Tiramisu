@@ -39,6 +39,10 @@ Seven console builds shipped this week (v0.2.6.2 → v0.2.13.0), every one live-
 
 ### 🎨 Theme creator — the Animations editor
 
+![The Animations editor, driven live on a Series S — backgrounds preview full-screen as you step through them](docs/showcase/animations-editor.gif)
+
+**[▶ Watch the full 30 FPS Animations-editor tour (17s)](https://github.com/xanstomper/Tiramisu/blob/master/docs/showcase/animations-editor-30fps.mp4)** — every background, the Interactions / Motion / Advanced tabs, and the Presets page, driven live on the console.
+
 ![Animations editor — live background previews, Interactions / Motion / Advanced / Presets tabs](docs/showcase/animations-editor.jpg)
 
 ![Appearance settings — color theme, background, brightness, animation toggle](docs/showcase/appearance.jpg)
