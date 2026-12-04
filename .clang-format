@@ -1,0 +1,15 @@
+# Matches the existing style of src/ (2-space indent, 80 columns, attached
+# braces, `T* p`). Apply to lines you touch (git clang-format), not to whole
+# files: a tree-wide reformat would bury the history of every bridge.
+BasedOnStyle: Google
+ColumnLimit: 80
+IndentWidth: 2
+DerivePointerAlignment: false
+PointerAlignment: Left
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+# include order is load-bearing in several bridges (platform headers first)
+SortIncludes: Never
+IncludeBlocks: Preserve
+SpacesBeforeTrailingComments: 2

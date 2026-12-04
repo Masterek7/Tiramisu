@@ -7,7 +7,7 @@
 # Exit 0 = every import resolves (boot-loadable), 1 = gaps (named below).
 #
 # Read-only on the game file: imports are parsed, never executed.
-import struct, subprocess, sys, os, re
+import sys, os, re
 
 TIRAMISU = os.path.dirname(os.path.abspath(__file__ + '/..'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -37,8 +37,6 @@ def bridge_surface():
             for f in fn_re.finditer(text):
                 syms.add(f.group(1))
 
-    # module_table defaults: which modules exist at all + aliases
-    mt = open(os.path.join(src, 'module_table.cpp')).read()
     return surf
 
 
@@ -50,12 +48,6 @@ def main():
         'api-ms-win-core-synch-l1-2-0.dll': 'kernel32.dll',
         # extend as games demand
     }
-
-    from_resolver = subprocess.run(
-        ['python3', '-c', '''
-import sys
-sys.path.insert(0, "tools")
-'''], capture_output=True)
 
     # The authoritative check is the C++ resolver itself; the Python mirror
     # is an approximation. Build the check into the runtime instead:

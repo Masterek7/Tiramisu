@@ -1,0 +1,7 @@
+# Dev / CI dependencies for tools/*.py and tests/py_tools (stdlib covers the rest).
+pytest>=8
+ruff>=0.6
+# branding assets (tools/gen-assets.py) and the bitmap font generator
+Pillow>=10
+# optional: tools/tiramisu_kvm.py on Linux (USB keyboard/mouse relay)
+evdev>=1.6; sys_platform == "linux"

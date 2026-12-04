@@ -1,0 +1,16 @@
+# Bug-finding checks only (no style). Not part of the gate yet; run on a file:
+#   clang-tidy-19 src/trt/<file>.cpp -- -std=c++20 -Ithird_party/mono/usr/include/mono-2.0
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-reserved-identifier,
+  -bugprone-narrowing-conversions,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-macro-parentheses,
+  clang-analyzer-*,
+  -clang-analyzer-security.insecureAPI.*,
+  performance-*,
+  -performance-no-int-to-ptr
+WarningsAsErrors: ''
+HeaderFilterRegex: 'src/(trt|host)/.*'

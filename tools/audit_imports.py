@@ -11,7 +11,7 @@ def rva2off(d, rva):
     pe = struct.unpack_from('<I', d, 0x3c)[0]
     nsec = struct.unpack_from('<H', d, pe + 6)[0]
     optsz = struct.unpack_from('<H', d, pe + 20)[0]
-    sec0 = opt = pe + 0x18 + optsz
+    sec0 = pe + 0x18 + optsz
     for i in range(nsec):
         s = sec0 + i * 40
         vsz, va = struct.unpack_from('<II', d, s + 8)
