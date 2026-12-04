@@ -13,7 +13,7 @@
 # The Edge-identity package is shipped in the same release on purpose: public
 # builds cannot unlock Xbox hardware mouse passthrough, so KBM users need that
 # artifact. It remains an unsupported, own-console Dev Mode experiment; see
-# XBOX-MOUSE.md. Never remove it from a release without an equivalent KBM path.
+# docs/XBOX-MOUSE.md. Never remove it from a release without an equivalent KBM path.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"; cd "$here"
 out="${1:-out/release}"

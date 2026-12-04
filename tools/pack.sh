@@ -5,7 +5,7 @@
 #                -> out/Tiramisu.msix + out/dev.cer
 # KBM edition:   EDGE_SPOOF=1 (or --edge-spoof)
 #                -> out/Tiramisu-EdgeSpoof.msix + out/edge-dev.cer
-#                (experimental Microsoft Edge identity; see XBOX-MOUSE.md)
+#                (experimental Microsoft Edge identity; see docs/XBOX-MOUSE.md)
 #
 # Self-signed cert subject MUST equal the manifest Publisher. Verify =
 # osslsigncode with trust anchor + makemsix round-trip unpack + identity grep.
@@ -146,7 +146,7 @@ echo
 if [[ "$spoof" == "1" ]]; then
   echo "Deploy (own Dev Mode console; KBM / hardware-mouse experiment):"
   echo "  DP_HOST=<console-ip> DP_PASS=<portal-pass> $here/tools/deploy.sh install $out/$pkg_name.msix $cert_prefix.cer"
-  echo "  Read XBOX-MOUSE.md first. The Edge PFN has its own LocalState;"
+  echo "  Read docs/XBOX-MOUSE.md first. The Edge PFN has its own LocalState;"
   echo "  migrate existing games/saves with tools/migrate-localstate.py."
 else
   echo "Deploy:  DP_HOST=<console-ip> DP_PASS=<portal-pass> $here/tools/deploy.sh install $out/$pkg_name.msix $cert_prefix.cer"

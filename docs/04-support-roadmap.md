@@ -214,4 +214,4 @@ three of which exist:
 
 Items 1–2 are offline-verifiable today. Item 5 is the only one that changes
 the project's class, and it should not start before the license decision is
-recorded in `THIRD-PARTY.md`.
+recorded in `THIRD_PARTY_NOTICES.md`.

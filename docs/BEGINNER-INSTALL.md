@@ -96,7 +96,7 @@ so the certificate is handled for you.
 2. Get the installer:
 
    ```sh
-   git clone https://github.com/xanstomper/Tiramisu.git
+   git clone https://github.com/Masterek7/Tiramisu.git
    cd Tiramisu
    ```
 

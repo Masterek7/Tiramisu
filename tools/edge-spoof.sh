@@ -2,7 +2,7 @@
 # tiramisu/tools/edge-spoof.sh — build the experimental Edge-identity package.
 #
 # This is the one-command entry point for the Xbox hardware-mouse experiment in
-# XBOX-MOUSE.md. It builds the host into a SEPARATE output dir (default
+# docs/XBOX-MOUSE.md. It builds the host into a SEPARATE output dir (default
 # out-edgespoof) and packs it with the Microsoft Edge identity + a matching
 # self-signed cert. The normal `out/` build and its dev.cer are never touched.
 #
@@ -12,7 +12,7 @@
 # Deploy to your own Dev Mode console with the printed command, then watch the
 # host log for `input: physical mouse button received`. If you see
 # `input: GameInput mouse callback failed hr=0x80004001` the allowlist did not
-# bite. See XBOX-MOUSE.md for the full premise and limits.
+# bite. See docs/XBOX-MOUSE.md for the full premise and limits.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"; cd "$here"
 out="${1:-out-edgespoof}"

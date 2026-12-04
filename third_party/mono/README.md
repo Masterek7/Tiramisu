@@ -15,6 +15,8 @@ Instead, the three Ubuntu noble packages were downloaded with
 | `libmono-2.0-dev` | 6.8.0.105+dfsg-3.6ubuntu2 | `usr/include/mono-2.0/` headers, `mono-2.pc` |
 
 Layout mirrors the packages: `usr/lib/libmono-2.0.so*`,
+`usr/lib/libmonosgen-2.0.so*` (every symlink resolves to the one real
+`libmonosgen-2.0.so.1.0.0`; there is no static archive),
 `usr/include/mono-2.0/mono/{jit,metadata}/...`.
 
 The embedded runtime still uses the *system* framework assemblies
