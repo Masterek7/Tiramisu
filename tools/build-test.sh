@@ -8,6 +8,10 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$here"
 out=tests/out
 mkdir -p "$out"
+# Several suites (iso, settings, shell, shlwapi, d3dx, corpus) write their
+# fixtures under /tmp/opencode; a fresh machine does not have it, and every
+# fixture write then fails as if the code under test were broken.
+mkdir -p /tmp/opencode
 
 # --- pick the LLVM 19 toolchain (STL/loader parity with the console build) ---
 LLVM_BIN="/usr/lib/llvm-19/bin"

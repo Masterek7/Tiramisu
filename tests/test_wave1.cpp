@@ -1598,16 +1598,25 @@ int main() {
         void* addrs[8] = {};
         u32 gran = 0;
         const u32 rc = pGww(0 /*no reset*/, gc, 1 << 20, addrs, &n, &gran);
-        CHECK(rc == 0, "GetWriteWatch answers success (host passthrough or soft-dirty)");
-        CHECK(n == 2 && addrs[0] == gc &&
-                  addrs[1] == (void*)((u8*)gc + 3 * 4096),
-              "GetWriteWatch reports exactly the 2 written pages, page-granular");
-        // reset then re-query: clean means n == 0
-        if (pRww) pRww(gc, 1 << 20);
-        u64 n2 = 8;
-        void* addrs2[8] = {};
-        const u32 rc2 = pGww(0, gc, 1 << 20, addrs2, &n2, &gran);
-        CHECK(rc2 == 0 && n2 == 0, "after ResetWriteWatch the region reports clean");
+        if (rc != 0) {
+          // Kernels that strip soft-dirty for unprivileged readers (many VMs)
+          // leave no honest way to answer: the bridge must refuse with a
+          // zero count so bdwgc falls back to MPROTECT_VDB. That refusal is
+          // the contract here, not a failure of it.
+          CHECK(rc == (u32)-1 && n == 0,
+                "GetWriteWatch refuses honestly (count 0) where soft-dirty is dead");
+          printf("  SKIP write-watch page accounting: host kernel has no soft-dirty\n");
+        } else {
+          CHECK(n == 2 && addrs[0] == gc &&
+                    addrs[1] == (void*)((u8*)gc + 3 * 4096),
+                "GetWriteWatch reports exactly the 2 written pages, page-granular");
+          // reset then re-query: clean means n == 0
+          if (pRww) pRww(gc, 1 << 20);
+          u64 n2 = 8;
+          void* addrs2[8] = {};
+          const u32 rc2 = pGww(0, gc, 1 << 20, addrs2, &n2, &gran);
+          CHECK(rc2 == 0 && n2 == 0, "after ResetWriteWatch the region reports clean");
+        }
         pValloc(gc, 0, 0x8000u /*MEM_RELEASE*/, 0);
       }
     }
