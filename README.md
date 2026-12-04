@@ -25,38 +25,29 @@ Wine's job, targeting UWP instead of POSIX.
 
 </div>
 
-## New this week
-
-Builds v0.2.6.2 to v0.2.13.0, all tested live on a Series S. These changes ship in the next public release.
-
-- Mods work now. Enabled mods load when a game launches. Manage them on the console in Tools, Mods, or in the dashboard Mod Manager, where you can drop in a zip file or loose files.
-- Steam is finished. Sign in with a QR code, see your library and the store, and download games. Buying a game shows a QR code and finishes in the Steam app on your phone.
-- There is a theme creator in Settings, Appearance, with an Animations editor next to it. Eight color themes, animated backgrounds, ready-made presets, and slots to save your own.
-- The launcher freeze is fixed. It was rescanning and re-checking every game about every 30 seconds.
-- Crash reports are opt-in. The first launch explains what gets sent, and it is only crash data, nothing personal.
-- Fixed the dead dashboard buttons from issue #10, and a bug where the arrow keys kept scrolling on their own.
-
-### Theme creator
-
-![Animations editor](docs/showcase/animations-editor.gif)
-
-[Watch the 30 FPS tour of the Animations editor](https://github.com/xanstomper/Tiramisu/blob/master/docs/showcase/animations-editor-30fps.mp4)
-
-### Steam
-
-![Steam](docs/showcase/steam.jpg)
-
-### Mods
-
-![Mods](docs/showcase/mods-picker.jpg)
-
 > [!IMPORTANT]
-> **Before you download — what works today:**
-> - **x64 (`PE32+`) Windows games are the supported target. PE32 (`x86-32`) is experimental via the in-tree JIT.** ARM64 guests, kernel anti-cheat (EasyAntiCheat/BattlEye), Xbox GDK/GameOS packages (for example a `MicrosoftGame.Config` + `gameos.xvd` console build), and heavy desktop productivity suites (After Effects, DaVinci Resolve) are **not** supported.
-> - **APIs today:** D3D11, D3D9/D3D8, Vulkan (via SPIR-V→HLSL→D3D11), and OpenGL. **D3D12 execution, Bink video cutscenes, and Wwise audio** are still incomplete/experimental.
-> - **Celeste v1.4.0.0 is playable but silent.** FSB5 Vorbis decode is disabled on console after it heap-corrupted on a Series S; `fsb_decode=1` is test-only. See [known issues](docs/known-issues.md).
-> - **Xbox One family profiling (offline-tested):** Native CPUID/RAM detection and host profile defaults cover Original Xbox One (Durango), Xbox One S (Edmonton), and Xbox One X (Scorpio). The 32 MB ESRAM path is budget accounting only, and none of this has been verified on One-family hardware yet. See [docs/xbox-one-family.md](docs/xbox-one-family.md).
-> - **Set Dev Home to Game mode (5 GB RAM)** and **back up your saves** via the LAN dashboard (`Saves & Support → Backup Saves (.zip)`) before uninstalling or updating Tiramisu — Xbox Dev Mode wipes `LocalState` on uninstall.
+> **New this week — builds v0.2.6.2 to v0.2.13.0, tested live on a Series S. These ship in the next public release:**
+> - Mods work now. Enabled mods load when a game launches. Manage them on the console in Tools, Mods, or in the dashboard Mod Manager, where you can drop in a zip file or loose files.
+> - Steam is finished. Sign in with a QR code, see your library and the store, and download games. Buying a game shows a QR code and finishes in the Steam app on your phone.
+> - There is a theme creator in Settings, Appearance, with an Animations editor next to it. Eight color themes, animated backgrounds, ready-made presets, and slots to save your own.
+> - The launcher freeze is fixed. It was rescanning and re-checking every game about every 30 seconds.
+> - Crash reports are opt-in. The first launch explains what gets sent, and it is only crash data, nothing personal.
+> - Fixed the dead dashboard buttons from issue #10, and a bug where the arrow keys kept scrolling on their own.
+>
+> **Theme creator**
+>
+> ![Animations editor](docs/showcase/animations-editor.gif)
+>
+> [Watch the 30 FPS tour of the Animations editor](https://github.com/xanstomper/Tiramisu/blob/master/docs/showcase/animations-editor-30fps.mp4)
+>
+> **Steam**
+>
+> ![Steam](docs/showcase/steam.jpg)
+>
+> **Mods**
+>
+> ![Mods](docs/showcase/mods-picker.jpg)
+
 
 ---
 
