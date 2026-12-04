@@ -6,13 +6,17 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$here"
 out=/tmp/opencode/pe32-report
 mkdir -p "$out"
+# Build our own miniz object: the shared one only exists after
+# tools/x86-image-test.sh has run, so a fresh machine failed to link.
+[[ -f "$out/miniz_tinfl.o" ]] || clang -O2 -Wall -fno-pie -c src/host/vendor/miniz_tinfl.c \
+  -o "$out/miniz_tinfl.o" || exit 1
 
 clang++ -std=c++17 -O2 -Wall -no-pie -I src/trt \
   tests/test_x86_image.cpp src/trt/x86_32.cpp src/trt/x86_image.cpp \
   src/trt/images.cpp src/trt/pe_loader.cpp src/trt/module_table.cpp \
   src/trt/apiset.cpp src/trt/pe_exports.cpp src/trt/thunk.cpp \
   src/trt/vfs.cpp src/trt/iso.cpp \
-  /tmp/opencode/x86-image-test/miniz_tinfl.o -o "$out/test_x86_image" || exit 1
+  "$out/miniz_tinfl.o" -o "$out/test_x86_image" || exit 1
 
 {
   echo '# PE32 execution report (measured)'
