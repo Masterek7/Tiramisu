@@ -25,6 +25,44 @@ Wine's job, targeting UWP instead of POSIX.
 
 </div>
 
+## 🆕 New this week — Steam, working mods, and a full theme creator
+
+Seven console builds shipped this week (v0.2.6.2 → v0.2.13.0), every one live-tested on a real Xbox Series S. All of it lands in the next public release.
+
+- **🎮 Mods actually work now.** The mod manager existed but was never wired into a launch — now it is. Enabled mods arm as VFS overlays when a game starts, with per-game toggles, priority order, profiles, and a master switch. Drop a `.zip` or loose files straight into a game's Mod Manager on the web dashboard, or manage everything from the couch in **Tools → Mods**. BepInEx / MelonLoader / ASI / Unreal / loose-file mods are detected automatically.
+- **🛒 Steam, finished.** The built-in Steam client got a full audit against live Steam servers — 13 links graded, the 6 broken ones fixed (QR sign-in, token refresh, the CM protocol, depot downloads). New Steam screen: navy UI with a sidebar, a portrait-capsule library, store sections with real prices and discounts, and a detail panel whose **Buy** button shows a QR — buy in the Steam app on your phone, hit Refresh, and the game is in your library, ready to download.
+- **🎨 A real theme creator.** 8 color themes, 8 animated backgrounds (Waves, Gradient, Solid, Aurora, Starfield, Particles, Plasma, Neon Grid), a brightness slider and a motion toggle — plus the new **Animations editor**: full-screen live previews of every background (Aurora Flow, Silk Motion, Hyperspeed, Threads, Plasma Orb, Lightning, Liquid Ether), Interactions / Motion / Advanced tabs, named presets, and save slots for your own creations.
+- **🏝️ Dynamic Island.** The top-right status cluster is now one frosted-glass capsule — clock, WiFi, and live context (Steam download progress, running game) — and both top bars align exactly with the content columns below them.
+- **🧊 The launcher freeze is fixed.** The shelf was re-scanning and re-analyzing every game roughly every 30 seconds on the UI thread (35 rescans in 17 minutes). Now: one scan at boot, cached analysis, and USB changes detected properly.
+- **📡 Opt-in crash telemetry.** A first-launch popup explains exactly what a report contains (crash codes, missing imports, graphics errors, console model — never gamertags, serials, IPs, paths, or saves), with a settings toggle. Your choice is remembered permanently.
+- **🛠️ Fixes.** The LAN dashboard's dead-buttons bug from issue #10 (one stray character killed the whole script), a runaway arrow-key navigation bug, and the EdgeSpoof edition (native keyboard & mouse) kept in step with every build.
+
+### 🎨 Theme creator — the Animations editor
+
+![Animations editor — live background previews, Interactions / Motion / Advanced / Presets tabs](docs/showcase/animations-editor.jpg)
+
+![Appearance settings — color theme, background, brightness, animation toggle](docs/showcase/appearance.jpg)
+
+### 🏠 The new Home
+
+![Home — aligned Dynamic Island top bars, hero carousel, Continue Playing](docs/showcase/home.jpg)
+
+### 🛒 Steam
+
+![Steam — sidebar, portrait capsule library, QR sign-in](docs/showcase/steam.jpg)
+
+### 📚 Library
+
+![Library — game grid with per-game mods status](docs/showcase/library.jpg)
+
+### 🎮 The new mod setup
+
+![Console Tools — Mods is the first tool](docs/showcase/tools-mods.jpg)
+
+![Mods picker — every game with its mod state; the test mod shows 1/1 active](docs/showcase/mods-picker.jpg)
+
+---
+
 > [!IMPORTANT]
 > **Before you download — what works today:**
 > - **x64 (`PE32+`) Windows games are the supported target. PE32 (`x86-32`) is experimental via the in-tree JIT.** ARM64 guests, kernel anti-cheat (EasyAntiCheat/BattlEye), Xbox GDK/GameOS packages (for example a `MicrosoftGame.Config` + `gameos.xvd` console build), and heavy desktop productivity suites (After Effects, DaVinci Resolve) are **not** supported.
