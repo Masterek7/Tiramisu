@@ -2,8 +2,15 @@
 // Mochi's own Antigravity (Google OAuth) provider and keyring credentials, so
 // the Xbox Hermes guest (plain HTTP, no TLS) can use Gemini 3.8 Flash with real
 // tool calls. Run:  bun tools/mochi_gemini_relay.ts [--port 8790]
-import { createAntigravityProvider } from '/home/jewboy420/mochi/src/model/antigravity.ts';
-import { loadKeyring, getKeyringKey } from '/home/jewboy420/mochi/src/model/keyring.ts';
+// Mochi is a separate checkout: set MOCHI_DIR to it (default: ~/mochi).
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const MOCHI_DIR = resolve(process.env.MOCHI_DIR || join(homedir(), 'mochi'));
+const mochi = (rel: string) => pathToFileURL(join(MOCHI_DIR, rel)).href;
+const { createAntigravityProvider } = await import(mochi('src/model/antigravity.ts'));
+const { loadKeyring, getKeyringKey } = await import(mochi('src/model/keyring.ts'));
 
 const DEFAULT_MODEL = process.env.HERMES_MODEL || 'gemini-3.8-flash';
 const port = Number(process.argv[process.argv.indexOf('--port') + 1]) || 8790;
