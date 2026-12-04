@@ -117,12 +117,17 @@ rm -f "$out/$pkg_name-unsigned.msix" "$out/$pkg_name.msix"
 makemsix pack -d "$out/layout" -p "$out/$pkg_name-unsigned.msix"
 osslsigncode sign -pkcs12 "$cert_prefix.pfx" -pass tiramisu -h sha256 \
   -in "$out/$pkg_name-unsigned.msix" -out "$out/$pkg_name.msix"
+# Only the signed package is installable; leaving the intermediate beside it
+# put a second, uninstallable *.msix into release dirs and SHA256SUMS.
+rm -f "$out/$pkg_name-unsigned.msix"
 
 # ---- verify (fail the build on any doubt) ------------------------------------
 openssl x509 -in "$cert_prefix.cer" -inform DER -out "$cert_prefix-ca.pem" -outform PEM
-osslsigncode verify -in "$out/$pkg_name.msix" -CAfile "$cert_prefix-ca.pem" \
-  | grep -q 'Signature verification: ok' \
-  || { echo "FATAL: signature verification FAILED" >&2; exit 4; }
+# Capture first: under pipefail, `verify | grep -q` fails when grep exits
+# early and osslsigncode then dies of SIGPIPE, even on a good signature.
+verify_log="$(osslsigncode verify -in "$out/$pkg_name.msix" -CAfile "$cert_prefix-ca.pem" 2>&1 || true)"
+grep -q 'Signature verification: ok' <<<"$verify_log" \
+  || { printf '%s\n' "$verify_log" >&2; echo "FATAL: signature verification FAILED" >&2; exit 4; }
 rm -rf /tmp/msix-rt.$$ && makemsix unpack -p "$out/$pkg_name.msix" -d "/tmp/msix-rt.$$" -ac >/dev/null 2>&1 \
   || { echo "FATAL: round-trip unpack FAILED" >&2; exit 4; }
 grep -q 'Executable="tiramisu.exe"' "/tmp/msix-rt.$$/AppxManifest.xml" \

@@ -137,18 +137,29 @@ def main(argv=None):
     out = os.path.abspath(os.path.expanduser(args.out))
     if out == source or out.startswith(source + os.sep):
         sys.exit("ERROR: --out must not be inside the source game folder")
+    if source.startswith(out.rstrip(os.sep) + os.sep):
+        # Staging wipes --out first; that would delete the game itself.
+        sys.exit("ERROR: --out must not contain the source game folder")
+
+    settings = []
+    for item in args.set:
+        key, sep, value = item.partition("=")
+        if not sep or not key.strip():
+            sys.exit(f"ERROR: --set wants key=value, got '{item}'")
+        settings.append((key.strip(), value.strip()))
 
     exes = find_exes(source)
     if not exes:
         sys.exit(f"ERROR: no .exe under {source}")
     if args.exe:
-        wanted = args.exe.replace("/", os.sep)
-        match = next((path for rel, path in exes
-                      if rel.replace(os.sep, "/").lower() ==
-                      wanted.replace(os.sep, "/").lower()), None)
+        wanted = os.path.normpath(args.exe.replace("\\", "/"))
+        wanted = wanted.replace(os.sep, "/").lower()
+        match = next(((rel, path) for rel, path in exes
+                      if rel.replace(os.sep, "/").lower() == wanted), None)
         if not match:
             sys.exit(f"ERROR: {args.exe} is not under {source}")
-        exe_rel, exe_path = args.exe, match
+        # Use the on-disk spelling: the copy below is case-sensitive on Linux.
+        exe_rel, exe_path = match
     elif len(exes) == 1:
         exe_rel, exe_path = exes[0][0], exes[0][1]
     else:
@@ -185,23 +196,20 @@ def main(argv=None):
 
     args_path = os.path.join(out, "tiramisu_args.txt")
     if args.args.strip():
+        # Arguments only: the dashboard shows this file verbatim in its
+        # one-line "Launch args" box, so a comment header would be folded
+        # into the saved line and the host would then skip it as a comment.
         with open(args_path, "w", encoding="utf-8") as handle:
-            handle.write("# Read by Tiramisu at launch; one argument per line, "
-                         "# '#' starts a comment.\n")
             handle.write(args.args.strip() + "\n")
         print(f"args:     wrote tiramisu_args.txt ({args.args.strip()})")
     elif os.path.isfile(args_path):
         os.remove(args_path)
 
     profile_path = os.path.join(out, "tiramisu.profile.ini")
-    if args.set:
+    if settings:
         lines = ["# Per-game Tiramisu host settings (read at launch, on top of "
                  "settings.ini).\n"]
-        for item in args.set:
-            key, sep, value = item.partition("=")
-            if not sep or not key.strip():
-                sys.exit(f"ERROR: --set wants key=value, got '{item}'")
-            lines.append(f"{key.strip()}={value.strip()}\n")
+        lines += [f"{key}={value}\n" for key, value in settings]
         with open(profile_path, "w", encoding="utf-8") as handle:
             handle.writelines(lines)
         print(f"profile:  wrote tiramisu.profile.ini ({', '.join(args.set)})")
@@ -218,7 +226,7 @@ def main(argv=None):
         "exe_sha256": sha256_of(exe_out),
         "exe_bytes": os.path.getsize(exe_out),
         "args": args.args.strip(),
-        "settings": dict(item.partition("=")[::2] for item in args.set),
+        "settings": dict(settings),
         "files": copied_files,
         "bytes": copied_bytes,
         "staged_at": time.strftime("%Y-%m-%dT%H:%M:%S"),

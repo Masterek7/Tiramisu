@@ -19,6 +19,8 @@ out="${1:-out/sanitize}"
 SANFLAGS="-fsanitize=address,undefined -fno-sanitize=function -fno-sanitize-recover=all -fno-omit-frame-pointer -g -O1"
 objdir="$out/trt_objs_san"
 rm -rf "$objdir"; mkdir -p "$objdir"
+# test_iso, test_shell and test_shlwapi write their fixtures here.
+mkdir -p /tmp/opencode
 
 # ---- 1. the runtime, sanitized ----------------------------------------------
 printf '%s\n' src/trt/*.cpp | xargs -P"${TRT_JOBS:-$(nproc)}" -I{} env \
@@ -81,14 +83,18 @@ for t in $suites; do
   # skip when the suite's guest is missing (build-test.sh must have run)
   g="$(guest_args "$t")"
   missing=0
-  for gp in $g; do
-    [[ "$gp" == /* || -f "$gp" ]] || { missing=1; break; }
-  done
-  [[ $missing -eq 1 ]] && { echo "SKIP $t (guest missing — run build-test.sh first)"; continue; }
   # guest EH builds synthetic stack frames ASan cannot model (its own
   # CHECK fires while REPORTING the copy — not a host bug); the plain
   # 44-check gate owns EH correctness
   [[ "$g" == SKIP-ASAN-CONFLICT* ]] && { echo "SKIP $t (guest EH synthetic frames are outside ASan's model — plain gate owns EH)"; continue; }
+  # Only repo paths are inputs that build-test.sh produces: a flag such as
+  # test_stage5's 0x3ff, or a directory such as test_libload's tests/out,
+  # must not count as a "missing guest" (both suites were silently skipped).
+  for gp in $g; do
+    [[ "$gp" == tests/* ]] || continue
+    [[ -e "$gp" ]] || { missing=1; break; }
+  done
+  [[ $missing -eq 1 ]] && { echo "SKIP $t (guest missing — run build-test.sh first)"; continue; }
   echo "=== sanitize: $t ==="
   "$CLANGXX" -std=c++20 -O1 -g $SANFLAGS -no-pie "tests/$t.cpp" \
     "$out/libtrt_san.a" -lpthread -o "$out/$t" \
@@ -114,5 +120,10 @@ for t in $suites; do
   fi
 done
 echo "suites sanitizer-clean: $ran"
+# Nothing ran means nothing was checked (no guests built): not a pass.
+if [[ $rc -eq 0 && $ran -eq 0 ]]; then
+  echo "SANITIZE-GATE: NO SUITE RAN — run tools/build-test.sh first"
+  exit 1
+fi
 [[ $rc -eq 0 ]] && echo "SANITIZE-GATE: ALL CLEAN" || echo "SANITIZE-GATE: FAILURES (named above)"
 exit $rc

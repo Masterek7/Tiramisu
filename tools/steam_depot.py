@@ -21,21 +21,39 @@ import sys
 from pathlib import Path
 
 
+# Architectures the runtime executes: x64 natively, x86-32 through the
+# interpreter/JIT (same table as tools/game-stage.py).
+SUPPORTED_ARCHES = {"x64", "x86"}
+HEADER_BYTES = 0x4000
+
+
+def files_with_suffix(root: Path, suffix: str) -> list[Path]:
+    """Case-insensitive: Windows game trees ship GAME.EXE and steam_api.DLL."""
+    return sorted(p for p in root.rglob("*")
+                  if p.suffix.lower() == suffix and p.is_file())
+
+
 def inspect_pe(path: Path) -> dict[str, object]:
-    data = path.read_bytes()
-    if len(data) < 0x100 or data[:2] != b"MZ":
+    # Headers only: reading whole multi-GB executables just to parse them
+    # exhausted memory on large games.
+    try:
+        with path.open("rb") as handle:
+            data = handle.read(HEADER_BYTES)
+    except OSError:
+        return {"pe": False}
+    if len(data) < 0x40 or data[:2] != b"MZ":
         return {"pe": False}
     e_lfanew = struct.unpack_from("<I", data, 0x3C)[0]
-    if e_lfanew + 24 > len(data) or data[e_lfanew : e_lfanew + 4] != b"PE\x00\x00":
+    if e_lfanew + 26 > len(data) or data[e_lfanew : e_lfanew + 4] != b"PE\x00\x00":
         return {"pe": False}
     machine, num_sec = struct.unpack_from("<HH", data, e_lfanew + 4)
     opt_off = e_lfanew + 24
     opt_magic = struct.unpack_from("<H", data, opt_off)[0]
     subsys = 0
-    if opt_magic in (0x20B, 0x10B):
+    if opt_magic in (0x20B, 0x10B) and opt_off + 70 <= len(data):
         subsys = struct.unpack_from("<H", data, opt_off + 68)[0]
     arch = "x64" if machine == 0x8664 else ("x86" if machine == 0x014C else hex(machine))
-    has_stub = b".bind" in data[: min(len(data), 0x4000)]
+    has_stub = b".bind" in data[:HEADER_BYTES]
     return {
         "pe": True,
         "arch": arch,
@@ -49,8 +67,8 @@ def cmd_check(root: Path) -> int:
     if not root.is_dir():
         print(f"error: not a directory: {root}", file=sys.stderr)
         return 2
-    exes = sorted(p for p in root.rglob("*.exe") if p.is_file())
-    dlls = sorted(p for p in root.rglob("*.dll") if p.is_file())
+    exes = files_with_suffix(root, ".exe")
+    dlls = files_with_suffix(root, ".dll")
     steam_dlls = [p for p in dlls if "steam_api" in p.name.lower()]
     report = {
         "root": str(root),
@@ -64,14 +82,14 @@ def cmd_check(root: Path) -> int:
         info = inspect_pe(exe)
         info["path"] = str(exe.relative_to(root))
         report["executables"].append(info)
-        if info.get("arch") != "x64":
+        if info.get("arch") not in SUPPORTED_ARCHES:
             ok = False
     print(json.dumps(report, indent=2))
     if not exes:
         print("warn: no .exe found in directory", file=sys.stderr)
         return 1
     if not ok:
-        print("note: x86-32 executables are unsupported on Xbox Series S/X UWP (WOW64 unavailable)", file=sys.stderr)
+        print("note: some executables are not x64 or x86-32 (e.g. ARM64) and cannot run under Tiramisu", file=sys.stderr)
     return 0 if ok else 1
 
 
@@ -79,8 +97,13 @@ def cmd_stage(src: Path, dst: Path, app_id: str | None) -> int:
     if not src.is_dir():
         print(f"error: source directory missing: {src}", file=sys.stderr)
         return 2
+    src_abs, dst_abs = src.resolve(), dst.resolve()
+    if dst_abs == src_abs or src_abs in dst_abs.parents or dst_abs in src_abs.parents:
+        # Copying into itself recursed forever; a parent dst would mix trees.
+        print("error: destination must be outside the source (and not contain it)", file=sys.stderr)
+        return 2
     dst.mkdir(parents=True, exist_ok=True)
-    for item in src.iterdir():
+    for item in sorted(src.iterdir()):
         target = dst / item.name
         if item.is_dir():
             shutil.copytree(item, target, dirs_exist_ok=True)

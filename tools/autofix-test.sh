@@ -9,6 +9,7 @@ py="python3"
 rc=0
 
 echo "== signature matching + applied repairs =="
+mkdir -p /tmp/opencode
 tmp=$(mktemp -d /tmp/opencode/autofix-XXXXXX)
 game="$tmp/game"; mkdir -p "$game"
 # raccoin has real named gaps, so the retry loop has something to work on.

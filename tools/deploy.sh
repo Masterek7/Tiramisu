@@ -55,32 +55,40 @@ case "$cmd" in
   state)
     curl_dp "/api/app/packagemanager/state" -w '\nHTTP %{http_code}\n' ;;
   install)
-    pkg="$1"; cer="${2:-}"
+    pkg="${1:-}"; cer="${2:-}"
     [[ -f "$pkg" ]] || { echo "usage: deploy.sh install PKG.msix [CERT.cer]" >&2; exit 2; }
+    [[ -z "$cer" || -f "$cer" ]] || { echo "ERROR: certificate not found: $cer" >&2; exit 2; }
     args=(-F "$(basename "$pkg")=@$pkg")
     [[ -n "$cer" ]] && args+=(-F "$(basename "$cer")=@$cer")
-    curl_dp "/api/app/packagemanager/package?package=$(basename "$pkg")" \
-      -X POST "${args[@]}" -o /tmp/dp-install.$$ -w 'upload HTTP %{http_code}\n'
-    head -c 400 /tmp/dp-install.$$ 2>/dev/null; echo; rm -f /tmp/dp-install.$$
+    resp="$(mktemp)"
+    code=$(DP_TIMEOUT="${DP_TIMEOUT:-900}" curl_dp \
+      "/api/app/packagemanager/package?package=$(urlenc "$(basename "$pkg")")" \
+      -X POST "${args[@]}" -o "$resp" -w '%{http_code}') || code="${code:-000}"
+    echo "upload HTTP $code"
+    head -c 400 "$resp" 2>/dev/null; echo; rm -f "$resp"
+    # The state endpoint reports the LAST deployment; polling it after a
+    # rejected upload would print the previous install's result.
+    [[ "$code" == 2* ]] || { echo "INSTALL FAILED (upload rejected)"; exit 1; }
     for i in $(seq 1 60); do
       s=$(curl_dp "/api/app/packagemanager/state")
       echo "state: $s"
       case "$s" in
         *'"Code" : 0'*|*'"Code": 0'*) echo "INSTALL OK"; exit 0 ;;
-        *'"Code" : 80'*|*'"Code" : -'*) echo "INSTALL FAILED"; exit 1 ;;
+        *'"Code"'*) echo "INSTALL FAILED"; exit 1 ;;
       esac
       sleep 3
     done
     echo "INSTALL TIMEOUT"; exit 1 ;;
   launch)
-    rid="$1"; full="$2"
+    rid="${1:?usage: deploy.sh launch FAMILY!App FULLNAME}"
+    full="${2:?usage: deploy.sh launch FAMILY!App FULLNAME}"
     curl_dp "/api/taskmanager/app?appid=$(b64 "$rid")&package=$(b64 "$full")" \
       -X POST -H 'Content-Length: 0' -w '\nlaunch HTTP %{http_code}\n'
     echo "(now: deploy.sh screenshot out.png — LOOK at the TV)" ;;
   kill)
-    curl_dp "/api/taskmanager/app?package=$(b64 "$1")&forcestop=yes" -X DELETE -w '\nkill HTTP %{http_code}\n' ;;
+    curl_dp "/api/taskmanager/app?package=$(b64 "${1:?usage: deploy.sh kill FULLNAME}")&forcestop=yes" -X DELETE -w '\nkill HTTP %{http_code}\n' ;;
   uninstall)
-    curl_dp "/api/app/packagemanager/package?package=$(urlenc "$1")" -X DELETE -w '\nHTTP %{http_code}\n' ;;
+    curl_dp "/api/app/packagemanager/package?package=$(urlenc "${1:?usage: deploy.sh uninstall FULLNAME}")" -X DELETE -w '\nHTTP %{http_code}\n' ;;
   screenshot)
     curl_dp "/ext/screenshot" -f -o "${1:-shot.png}" -w "\nshot HTTP %{http_code} bytes=%{size_download}\n" ;;
   dumps)
