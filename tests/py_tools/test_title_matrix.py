@@ -100,6 +100,21 @@ class TitleMatrixTest(unittest.TestCase):
         self.assertIn("`docs/proof/Game/screen-1.png`", document)
         self.assertIn("console `DevBox`", document)
 
+    def test_title_with_spaces_and_no_dir_finds_its_proof(self):
+        """Without "dir" the record lives in docs/proof/<Title-With-Dashes>;
+        its screenshot path and the orphan check must use the same folder."""
+        folder = os.path.join(self.tmp, "docs", "proof", "Two-Words")
+        os.makedirs(folder)
+        open(os.path.join(folder, "screen-1.png"), "wb").close()
+        with open(os.path.join(folder, "proof.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump({"title": "Two Words", "screenshot": "screen-1.png"},
+                      handle)
+        self.write_manifest([{"title": "Two Words", "evidence": []}])
+        self.assertEqual(self.tool.main([]), 0)
+        with open(self.tool.DOC, encoding="utf-8") as handle:
+            self.assertIn("`docs/proof/Two-Words/screen-1.png`", handle.read())
+
     def test_unlisted_proof_json_is_reported(self):
         folder = os.path.join(self.tmp, "docs", "proof", "stray")
         os.makedirs(folder)

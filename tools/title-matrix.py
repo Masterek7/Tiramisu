@@ -48,21 +48,29 @@ def proof_for(name):
         return json.load(handle), f"docs/proof/{name}/proof.json"
 
 
+def proof_dir(row):
+    """The docs/proof/<dir> folder of a row. One rule for every lookup: the
+    record, its screenshot/log paths and the orphan check all used to derive
+    it differently for a title with spaces and no "dir"."""
+    return row.get("dir") or row["title"].replace(" ", "-")
+
+
 def resolve(row):
     """Merge the curated row with any machine record that exists for it."""
     name = row["title"]
-    record, record_path = proof_for(row.get("dir") or name.replace(" ", "-"))
+    folder = proof_dir(row)
+    record, record_path = proof_for(folder)
     merged = dict(row)
     evidence = list(row.get("evidence", []))
     notes = []
     if record:
         merged["machine"] = record.get("machine") or merged.get("machine", "?")
         if record.get("screenshot"):
-            shot = f"docs/proof/{row.get('dir') or name}/{record['screenshot']}"
+            shot = f"docs/proof/{folder}/{record['screenshot']}"
             if shot not in evidence:
                 evidence.insert(0, shot)
         for log in record.get("logs", []):
-            entry = f"docs/proof/{row.get('dir') or name}/{log}"
+            entry = f"docs/proof/{folder}/{log}"
             if entry not in evidence:
                 evidence.append(entry)
         merged["boots"] = "yes"
@@ -87,7 +95,7 @@ def render(rows, notes):
         cells = [
             row["title"],
             row.get("build", "?"),
-            row["machine"],
+            row.get("machine", "?"),
             row.get("boots", "?"),
             row.get("renders", "?"),
             row.get("audio", "?"),
@@ -135,7 +143,7 @@ def main(argv=None):
             if not os.path.isfile(os.path.join(REPO, path)):
                 problems.append(f"{row['title']}: missing {path}")
 
-    listed = {(row.get("dir") or row["title"]) for row in manifest["titles"]}
+    listed = {proof_dir(row) for row in manifest["titles"]}
     proof_root = os.path.join(REPO, "docs", "proof")
     for name in sorted(os.listdir(proof_root)):
         folder = os.path.join(proof_root, name)
