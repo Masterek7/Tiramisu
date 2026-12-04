@@ -38,8 +38,6 @@ Wine's job, targeting UWP instead of POSIX.
 >
 > ![Animations editor](docs/showcase/animations-editor.gif)
 >
-> [Watch the 30 FPS tour of the Animations editor](https://github.com/xanstomper/Tiramisu/blob/master/docs/showcase/animations-editor-30fps.mp4)
->
 > **Steam**
 >
 > ![Steam](docs/showcase/steam.jpg)
