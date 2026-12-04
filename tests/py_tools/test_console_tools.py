@@ -120,6 +120,42 @@ class TestGameStage(unittest.TestCase):
         self.assertEqual(record["settings"],
                          {"fsb_decode": "1", "frame_rate_cap": "30"})
 
+    def test_rejects_out_that_contains_source(self):
+        """--out is wiped before staging; a parent of the game would take the
+        game with it."""
+        result = subprocess.run(
+            [sys.executable, os.path.join(TOOLS, "game-stage.py"), self.game,
+             "--out", self.tmp],
+            capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(os.path.isfile(
+            os.path.join(self.game, "bin", "x64", "game.exe")))
+
+    def test_exe_match_uses_on_disk_case(self):
+        result = self.stage("--exe", "./BIN/X64/Game.EXE")
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        with open(os.path.join(self.tmp, "out", "staging.json"),
+                  encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["exe"], "bin\\x64\\game.exe")
+
+    def test_args_file_holds_only_the_arguments(self):
+        """The dashboard round-trips this file through a one-line input; a
+        comment line would be folded into the arguments and then skipped."""
+        result = self.stage("--exe", "bin/x64/game.exe", "--args=-windowed")
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        with open(os.path.join(self.tmp, "out", "tiramisu_args.txt"),
+                  encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "-windowed\n")
+
+    def test_bad_set_fails_before_touching_out(self):
+        out = os.path.join(self.tmp, "out")
+        os.makedirs(out)
+        with open(os.path.join(out, "keep.txt"), "w", encoding="utf-8") as h:
+            h.write("previous staging")
+        result = self.stage("--exe", "bin/x64/game.exe", "--set", "oops")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(os.path.isfile(os.path.join(out, "keep.txt")))
+
     def test_set_rejects_a_bare_key(self):
         result = self.stage("--exe", "bin/x64/game.exe", "--set", "fsb_decode")
         self.assertNotEqual(result.returncode, 0)
