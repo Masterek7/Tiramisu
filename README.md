@@ -36,6 +36,12 @@ Builds v0.2.6.2 to v0.2.13.0, all tested live on a Series S. These changes ship 
 - Crash reports are opt-in. The first launch explains what gets sent, and it is only crash data, nothing personal.
 - Fixed the dead dashboard buttons from issue #10, and a bug where the arrow keys kept scrolling on their own.
 
+### Theme creator
+
+![Animations editor](docs/showcase/animations-editor.gif)
+
+[Watch the 30 FPS tour of the Animations editor](https://github.com/xanstomper/Tiramisu/blob/master/docs/showcase/animations-editor-30fps.mp4)
+
 ### Steam
 
 ![Steam](docs/showcase/steam.jpg)
@@ -43,12 +49,6 @@ Builds v0.2.6.2 to v0.2.13.0, all tested live on a Series S. These changes ship 
 ### Mods
 
 ![Mods](docs/showcase/mods-picker.jpg)
-
-### Theme creator
-
-![Animations editor](docs/showcase/animations-editor.gif)
-
-[Watch the 30 FPS tour of the Animations editor](https://github.com/xanstomper/Tiramisu/blob/master/docs/showcase/animations-editor-30fps.mp4)
 
 > [!IMPORTANT]
 > **Before you download — what works today:**
